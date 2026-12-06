@@ -876,7 +876,7 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         coordinator.isRecordingProvider = { false }
         var startedMeeting: Meeting?
         coordinator.onStart = { startedMeeting = $0 }
-        coordinator.excludedMeetingIdsProvider = { ["m1"] }
+        coordinator.isMeetingExcludedProvider = { $0.id == "m1" }
         source.meetingsToReturn = [inProgressMeeting(id: "m1")]
 
         coordinator.setEnabled(true)
@@ -889,7 +889,7 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         coordinator.isRecordingProvider = { false }
         var startedMeeting: Meeting?
         coordinator.onStart = { startedMeeting = $0 }
-        coordinator.excludedMeetingIdsProvider = { ["다른-회의"] }
+        coordinator.isMeetingExcludedProvider = { $0.id == "다른-회의" }
         source.meetingsToReturn = [inProgressMeeting(id: "m1")]
 
         coordinator.setEnabled(true)
@@ -909,7 +909,7 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
             isRecording = false
         }
         var excluded: Set<String> = []
-        coordinator.excludedMeetingIdsProvider = { excluded }
+        coordinator.isMeetingExcludedProvider = { excluded.contains($0.id) }
         source.meetingsToReturn = [inProgressMeeting(id: "m1")]
 
         coordinator.setEnabled(true)
@@ -929,7 +929,7 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         coordinator.onChoose = { _ in presentedCount += 1 }
         var startedMeeting: Meeting?
         coordinator.onStart = { startedMeeting = $0 }
-        coordinator.excludedMeetingIdsProvider = { ["m2"] }
+        coordinator.isMeetingExcludedProvider = { $0.id == "m2" }
         source.meetingsToReturn = [
             inProgressMeeting(id: "m1", title: "A"),
             Meeting(
@@ -946,11 +946,44 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         XCTAssertEqual(startedMeeting?.id, "m1")
     }
 
+    /// "바쁨"은 내용을 알 수 없는 자리 표시 일정이라 기본으로 녹음하지 않는다.
+    func testBusyMeetingIsNotStartedByDefault() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        let coordinator = makeCoordinator()
+        coordinator.isRecordingProvider = { false }
+        var startedMeeting: Meeting?
+        coordinator.onStart = { startedMeeting = $0 }
+        coordinator.isMeetingExcludedProvider = { store.isExcluded($0) }
+        source.meetingsToReturn = [inProgressMeeting(title: "바쁨")]
+
+        coordinator.setEnabled(true)
+
+        XCTAssertNil(startedMeeting, "\"바쁨\" 일정이 자동 녹음됐습니다")
+    }
+
+    /// 사용자가 오늘의 일정에서 켠 "바쁨" 일정은 평소처럼 녹음한다.
+    func testBusyMeetingStartsOnceUserIncludesIt() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        let coordinator = makeCoordinator()
+        coordinator.isRecordingProvider = { false }
+        var startedMeeting: Meeting?
+        coordinator.onStart = { startedMeeting = $0 }
+        coordinator.isMeetingExcludedProvider = { store.isExcluded($0) }
+        let busy = inProgressMeeting(title: "바쁨")
+        source.meetingsToReturn = [busy]
+        coordinator.setEnabled(true)
+
+        store.setExcluded(false, meeting: busy)
+        coordinator.tick()
+
+        XCTAssertEqual(startedMeeting, busy)
+    }
+
     /// 제외한 회의 때문에 잠자기를 막을 이유가 없다.
     func testExcludedMeetingDoesNotHoldTheMacAwake() {
         let coordinator = makeCoordinator()
         coordinator.isRecordingProvider = { false }
-        coordinator.excludedMeetingIdsProvider = { ["m1"] }
+        coordinator.isMeetingExcludedProvider = { $0.id == "m1" }
         source.meetingsToReturn = [inProgressMeeting(id: "m1")]
 
         coordinator.setEnabled(true)
@@ -1072,7 +1105,7 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         var handOffCount = 0
         coordinator.onHandOffEnd = { _ in handOffCount += 1 }
         var excluded: Set<String> = []
-        coordinator.excludedMeetingIdsProvider = { excluded }
+        coordinator.isMeetingExcludedProvider = { excluded.contains($0.id) }
         let meeting = inProgressMeeting()
         source.meetingsToReturn = [meeting]
 

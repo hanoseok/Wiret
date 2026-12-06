@@ -191,6 +191,92 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertFalse(menu.autoenablesItems)
     }
 
+    // MARK: - Dock
+
+    private func dockMenu() -> NSMenu? {
+        delegate.applicationDockMenu(NSApplication.shared)
+    }
+
+    func testDockMenuWhileIdle() {
+        guard let menu = dockMenu() else { return XCTFail("Dock 메뉴가 없습니다") }
+
+        XCTAssertEqual(menu.items.map(\.title), ["녹음 시작", "녹음 중단", "", "자동", "알림"])
+        XCTAssertTrue(menu.items[2].isSeparatorItem)
+        XCTAssertFalse(menu.autoenablesItems)
+        XCTAssertTrue(menu.items[0].isEnabled)
+        XCTAssertFalse(menu.items[1].isEnabled)
+        XCTAssertEqual(menu.items[3].state, .off)
+        XCTAssertEqual(menu.items[4].state, .off)
+        // 상태 막대 메뉴와 같은 동작을 불러야 두 메뉴의 결과가 어긋나지 않는다.
+        XCTAssertEqual(menu.items[0].action, delegate.startItem.action)
+        XCTAssertEqual(menu.items[1].action, delegate.stopItem.action)
+        XCTAssertEqual(menu.items[3].action, delegate.autoItem.action)
+        XCTAssertEqual(menu.items[4].action, delegate.notificationItem.action)
+        XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.target === delegate })
+    }
+
+    func testDockMenuReflectsRecordingAndToggles() {
+        delegate.perform(#selector(AppDelegate.toggleAutoForTesting))
+        delegate.perform(#selector(AppDelegate.toggleNotificationsForTesting))
+        delegate.state = .recording
+
+        guard let menu = dockMenu() else { return XCTFail("Dock 메뉴가 없습니다") }
+
+        XCTAssertFalse(menu.items[0].isEnabled)
+        XCTAssertTrue(menu.items[1].isEnabled)
+        XCTAssertEqual(menu.items[3].state, .on)
+        XCTAssertEqual(menu.items[4].state, .on)
+    }
+
+    /// 메뉴 항목은 한 메뉴에만 속할 수 있다. 상태 막대 메뉴의 항목을 빌려 오면 그 메뉴에서 빠진다.
+    func testDockMenuBuildsFreshItemsEachTime() {
+        guard let first = dockMenu(), let second = dockMenu(),
+              let statusMenu = delegate.statusItem.menu else { return XCTFail("메뉴가 없습니다") }
+
+        XCTAssertFalse(zip(first.items, second.items).contains { $0 === $1 })
+        XCTAssertFalse(first.items.contains { item in statusMenu.items.contains { $0 === item } })
+        XCTAssertEqual(statusMenu.items.count, 15)
+    }
+
+    func testDockMenuAutoItemTogglesAuto() {
+        guard let item = dockMenu()?.items[3] else { return XCTFail("Dock 메뉴가 없습니다") }
+
+        _ = delegate.perform(item.action!, with: item)
+
+        XCTAssertTrue(delegate.coordinator.isEnabled)
+        XCTAssertEqual(delegate.autoItem.state, .on)
+        XCTAssertEqual(dockMenu()?.items[3].state, .on)
+    }
+
+    /// Dock 아이콘이 생기면 활성화될 때 앱 메뉴가 보인다. ⌘Q는 녹음을 저장하는 종료 경로를 타야 한다.
+    func testMainMenuHasAppMenuWithQuit() {
+        guard let appMenu = NSApplication.shared.mainMenu?.items.first?.submenu else {
+            return XCTFail("앱 메뉴가 없습니다")
+        }
+
+        XCTAssertEqual(
+            appMenu.items.map(\.title),
+            ["Wiret 정보", "", "Wiret 숨기기", "기타 숨기기", "모두 보기", "", "Wiret 종료"]
+        )
+        XCTAssertEqual(appMenu.items[2].keyEquivalent, "h")
+        XCTAssertEqual(appMenu.items[3].keyEquivalent, "h")
+        XCTAssertEqual(appMenu.items[3].keyEquivalentModifierMask, [.command, .option])
+        let quitItem = appMenu.items[6]
+        XCTAssertEqual(quitItem.keyEquivalent, "q")
+        XCTAssertTrue(quitItem.target === delegate)
+        XCTAssertEqual(quitItem.action, delegate.statusItem.menu?.items.last?.action)
+    }
+
+    /// 창이 없는 앱이라 AppKit에 창을 열게 하지 않는다. 메뉴는 테스트에서 띄우지 않는다.
+    func testDockIconClickReturnsFalseWithoutBlocking() {
+        XCTAssertFalse(delegate.applicationShouldHandleReopen(NSApplication.shared, hasVisibleWindows: false))
+
+        // 메뉴는 다음 차례에 열리므로 메인 큐를 한 번 돌려 그 경로까지 지나가게 한다.
+        let drained = expectation(description: "메인 큐 비우기")
+        DispatchQueue.main.async { drained.fulfill() }
+        wait(for: [drained], timeout: 1)
+    }
+
     /// XCTest 번들에는 `WiretVersion`이 없으므로 기본 delegate는 로컬 빌드로 취급된다.
     func testVersionItemShowsLocalBuildTitleByDefault() {
         XCTAssertEqual(delegate.versionItem.title, "현재 버전: 로컬 빌드 (자동 업데이트 꺼짐)")
@@ -1025,9 +1111,14 @@ final class AppDelegateTests: XCTestCase {
     // MARK: - 오늘의 일정
 
     /// 자정 근처에 돌려도 흔들리지 않도록 "지금부터"가 아니라 오늘 0시를 기준으로 잡는다.
-    private func todayMeeting(id: String, hoursIntoDay: Double) -> Meeting {
+    private func todayMeeting(id: String, title: String? = nil, hoursIntoDay: Double) -> Meeting {
         let start = Calendar.current.startOfDay(for: Date()).addingTimeInterval(hoursIntoDay * 3600)
-        return Meeting(id: id, title: id, start: start, end: start.addingTimeInterval(1800))
+        return Meeting(id: id, title: title ?? id, start: start, end: start.addingTimeInterval(1800))
+    }
+
+    /// 두 코디네이터가 이 회의를 자동 녹음·알림에서 빼는지. 둘이 같은 저장소를 봐야 한다.
+    private func isExcludedByCoordinators(_ meeting: Meeting) -> (auto: Bool?, notifier: Bool?) {
+        (delegate.coordinator.isMeetingExcludedProvider?(meeting), delegate.meetingNotifier.isMeetingExcludedProvider?(meeting))
     }
 
     private var todayMenu: NSMenu {
@@ -1095,10 +1186,9 @@ final class AppDelegateTests: XCTestCase {
 
     /// 누르면 그 회의만 자동 녹음·알림에서 빠지고, 목록은 그대로 남아 이어서 누를 수 있어야 한다.
     func testClickingMeetingExcludesItInPlace() {
-        calendarSource.meetingsToReturn = [
-            todayMeeting(id: "m1", hoursIntoDay: 9),
-            todayMeeting(id: "m2", hoursIntoDay: 11)
-        ]
+        let m1 = todayMeeting(id: "m1", hoursIntoDay: 9)
+        let m2 = todayMeeting(id: "m2", hoursIntoDay: 11)
+        calendarSource.meetingsToReturn = [m1, m2]
         openTodayMenu()
         let itemsBefore = todayMenu.items
 
@@ -1106,8 +1196,8 @@ final class AppDelegateTests: XCTestCase {
 
         XCTAssertEqual(todayCheckmarks(), [true, false, nil, nil])
         XCTAssertEqual(todayMenu.items[1].state, .off)
-        XCTAssertEqual(delegate.coordinator.excludedMeetingIdsProvider?(), ["m2"])
-        XCTAssertEqual(delegate.meetingNotifier.excludedMeetingIdsProvider?(), ["m2"])
+        XCTAssertTrue(isExcludedByCoordinators(m2) == (true, true))
+        XCTAssertTrue(isExcludedByCoordinators(m1) == (false, false))
         XCTAssertEqual(todayMenu.items.count, itemsBefore.count)
         XCTAssertTrue(zip(todayMenu.items, itemsBefore).allSatisfy { $0 === $1 })
     }
@@ -1125,14 +1215,37 @@ final class AppDelegateTests: XCTestCase {
     }
 
     func testClickingExcludedMeetingIncludesItAgain() {
-        calendarSource.meetingsToReturn = [todayMeeting(id: "m1", hoursIntoDay: 9)]
+        let m1 = todayMeeting(id: "m1", hoursIntoDay: 9)
+        calendarSource.meetingsToReturn = [m1]
         openTodayMenu()
         clickTodayItem(at: 0)
 
         clickTodayItem(at: 0)
 
         XCTAssertEqual(todayCheckmarks(), [true, nil, nil])
-        XCTAssertEqual(delegate.coordinator.excludedMeetingIdsProvider?(), [])
+        XCTAssertTrue(isExcludedByCoordinators(m1) == (false, false))
+    }
+
+    /// "바쁨" 일정은 기본으로 빠져 체크가 꺼진 채 보이고, 누르면 켜져 자동 녹음·알림 대상이 된다.
+    func testBusyMeetingStartsUncheckedAndCanBeTurnedOn() {
+        let busy = todayMeeting(id: "b1", title: "바쁨", hoursIntoDay: 9)
+        let m2 = todayMeeting(id: "m2", hoursIntoDay: 11)
+        calendarSource.meetingsToReturn = [busy, m2]
+        openTodayMenu()
+
+        XCTAssertEqual(todayCheckmarks(), [false, true, nil, nil])
+        XCTAssertEqual(todayMenu.items[0].state, .off)
+        XCTAssertTrue(isExcludedByCoordinators(busy) == (true, true))
+
+        clickTodayItem(at: 0)
+
+        XCTAssertEqual(todayCheckmarks(), [true, true, nil, nil])
+        XCTAssertEqual(todayMenu.items[0].state, .on)
+        XCTAssertTrue(isExcludedByCoordinators(busy) == (false, false))
+
+        // 켠 기록은 메뉴를 다시 열어도 남아 있어야 한다.
+        openTodayMenu()
+        XCTAssertEqual(todayCheckmarks(), [true, true, nil, nil])
     }
 
     /// 키보드로 고르면 뷰를 거치지 않고 action이 불린다. 이 경로도 같은 회의를 빼야 한다.
@@ -1144,7 +1257,7 @@ final class AppDelegateTests: XCTestCase {
         _ = delegate.perform(item.action!, with: item)
 
         XCTAssertEqual(item.state, .off)
-        XCTAssertEqual(delegate.coordinator.excludedMeetingIdsProvider?(), ["m1"])
+        XCTAssertEqual(delegate.coordinator.isMeetingExcludedProvider?(todayMeeting(id: "m1", hoursIntoDay: 9)), true)
     }
 
     /// 새로고침은 메뉴를 연 채로 캘린더를 다시 읽어, 그사이 생긴 회의를 보여 줘야 한다.

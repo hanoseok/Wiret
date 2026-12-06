@@ -206,6 +206,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         menu.delegate = self
         statusItem.menu = menu
 
+        buildMainMenu()
+
         recorder.onUnexpectedStop = { [weak self] error in
             self?.handleUnexpectedStop(error)
         }
@@ -215,9 +217,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         coordinator.isExternalRecordingProvider = { [weak self] in
             self?.externalRecordingDetector.isVoiceMemosRecording ?? false
         }
-        coordinator.excludedMeetingIdsProvider = { [weak self] in
-            self?.exclusionStore.excludedIDs ?? []
-        }
+        coordinator.isMeetingExcludedProvider = { [weak self] in self?.exclusionStore.isExcluded($0) ?? false }
         // 반복 일정은 회차마다 식별자가 달라 제외 기록이 쌓인다. 실행할 때 한 번 정리한다.
         exclusionStore.prune()
         coordinator.onStart = { [weak self] meeting in self?.startAutoRecording(for: meeting) }
@@ -296,7 +296,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let alert = NSAlert()
         alert.messageText = "메뉴 막대에 공간이 부족해 Wiret 아이콘이 숨겨졌습니다"
-        alert.informativeText = "macOS는 메뉴 막대가 가득 차면 새 아이콘을 노치 뒤로 숨깁니다. 다른 메뉴 막대 아이콘을 제거하거나(⌘ 드래그로 메뉴 막대 밖으로 끌어내기), Ice/Bartender 같은 메뉴 막대 관리 앱을 사용하면 Wiret 아이콘이 표시됩니다. Wiret은 계속 실행 중이며 아이콘이 나타나면 바로 사용할 수 있습니다."
+        alert.informativeText = "macOS는 메뉴 막대가 가득 차면 새 아이콘을 노치 뒤로 숨깁니다. Wiret은 계속 실행 중이며 Dock의 Wiret 아이콘으로 언제든 열 수 있습니다. 아이콘을 누르면 메뉴가 열리고, 오른쪽 클릭하면 녹음 시작·중단을 바로 고를 수 있습니다. 메뉴 막대에도 보이게 하려면 다른 메뉴 막대 아이콘을 제거하거나(⌘ 드래그로 메뉴 막대 밖으로 끌어내기), Ice/Bartender 같은 메뉴 막대 관리 앱을 사용하세요."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "확인")
         alert.addButton(withTitle: "종료")
@@ -596,7 +596,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
     }
 
-    /// 체크된 회의가 자동 녹음·알림 대상이다. 기본은 모두 포함이라 뺀 회의만 체크가 꺼진다.
+    /// 체크된 회의가 자동 녹음·알림 대상이다. 기본은 모두 포함이라 뺀 회의와 "바쁨" 일정만 체크가 꺼진다.
     ///
     /// 일반 메뉴 항목은 누르면 메뉴가 닫혀 여러 회의를 끄려면 메뉴를 몇 번이고 다시 열어야 한다.
     /// 뷰 안의 클릭은 메뉴를 닫지 않으므로 뷰를 단다.
@@ -758,9 +758,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         meetingNotifier.isExternalRecordingProvider = { [weak self] in
             self?.externalRecordingDetector.isVoiceMemosRecording ?? false
         }
-        meetingNotifier.excludedMeetingIdsProvider = { [weak self] in
-            self?.exclusionStore.excludedIDs ?? []
-        }
+        meetingNotifier.isMeetingExcludedProvider = { [weak self] in self?.exclusionStore.isExcluded($0) ?? false }
         meetingNotifier.onStart = { [weak self] meeting in self?.startNotifiedRecording(for: meeting) }
         meetingNotifier.onStop = { [weak self] in
             // 메뉴에서 중단한 것과 같다. 자동 녹음이 같은 회의를 다시 시작하지 않게 한다.
@@ -861,6 +859,99 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             _ = recorder.stop()
         }
         NSApp.terminate(nil)
+    }
+
+    // MARK: - Dock
+
+    /// Dock 아이콘이 있는 일반 앱은 활성화되면 메뉴 막대 왼쪽에 앱 메뉴를 보여 준다. 메뉴가 없으면
+    /// ⌘Q·⌘H도 듣지 않으므로 최소한의 앱 메뉴를 단다. Wiret의 기능은 상태 막대 메뉴에 그대로 둔다.
+    private func buildMainMenu() {
+        let appMenu = NSMenu(title: "Wiret")
+        appMenu.addItem(
+            withTitle: "Wiret 정보",
+            action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(NSMenuItem.separator())
+        appMenu.addItem(withTitle: "Wiret 숨기기", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+        let hideOthersItem = appMenu.addItem(
+            withTitle: "기타 숨기기",
+            action: #selector(NSApplication.hideOtherApplications(_:)),
+            keyEquivalent: "h"
+        )
+        hideOthersItem.keyEquivalentModifierMask = [.command, .option]
+        appMenu.addItem(
+            withTitle: "모두 보기",
+            action: #selector(NSApplication.unhideAllApplications(_:)),
+            keyEquivalent: ""
+        )
+        appMenu.addItem(NSMenuItem.separator())
+        // 녹음 중에 ⌘Q로 끝내도 파일이 저장되도록 상태 막대 메뉴의 "종료"와 같은 길을 탄다.
+        let quitItem = appMenu.addItem(withTitle: "Wiret 종료", action: #selector(quit), keyEquivalent: "q")
+        quitItem.target = self
+
+        let appMenuItem = NSMenuItem()
+        appMenuItem.submenu = appMenu
+        let mainMenu = NSMenu()
+        mainMenu.addItem(appMenuItem)
+        NSApp.mainMenu = mainMenu
+    }
+
+    /// Dock 아이콘을 누르면 상태 막대 메뉴를 연다. 띄울 창이 없는 앱이라 아무 일도 없으면 고장 난 것처럼 보인다.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        // 메뉴는 닫힐 때까지 돌아오지 않는다. Dock이 보낸 이벤트 처리를 붙잡지 않도록 다음 차례에 연다.
+        DispatchQueue.main.async { [weak self] in
+            self?.showStatusMenuFromDock()
+        }
+        return false
+    }
+
+    private func showStatusMenuFromDock() {
+        // 열린 메뉴는 닫힐 때까지 돌아오지 않아 테스트가 멈춘다.
+        if suppressAlertsForTesting { return }
+        guard let menu = statusItem?.menu else { return }
+        if isStatusItemVisibleInMenuBar, let button = statusItem.button {
+            // 아이콘이 보이면 그 아래로 펼쳐야 평소와 같은 자리에서 열린다.
+            button.performClick(nil)
+        } else {
+            // 노치 뒤에 숨은 아이콘 아래로는 열 수 없으니 마우스가 있는 곳에서 연다.
+            menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        }
+    }
+
+    /// Dock 아이콘을 오른쪽 클릭했을 때의 메뉴. 메뉴 막대 아이콘이 숨어도 자주 쓰는 동작을 바로 고를 수 있다.
+    ///
+    /// 메뉴 항목은 한 메뉴에만 속할 수 있어 상태 막대 메뉴의 항목을 빌려 오지 않고 매번 새로 만든다.
+    /// 매번 만드므로 켜짐·꺼짐도 지금 상태로 맞춰진다.
+    func applicationDockMenu(_ sender: NSApplication) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let availability = state.menuAvailability
+
+        let startItem = NSMenuItem(title: "녹음 시작", action: #selector(startRecording), keyEquivalent: "")
+        startItem.target = self
+        // 시작 요청이 처리되는 동안은 상태 막대 메뉴처럼 다시 누를 수 없게 한다.
+        startItem.isEnabled = availability.canStart && !isStarting
+        menu.addItem(startItem)
+
+        let stopItem = NSMenuItem(title: "녹음 중단", action: #selector(stopRecording), keyEquivalent: "")
+        stopItem.target = self
+        stopItem.isEnabled = availability.canStop
+        menu.addItem(stopItem)
+
+        menu.addItem(NSMenuItem.separator())
+
+        let autoItem = NSMenuItem(title: "자동", action: #selector(toggleAuto), keyEquivalent: "")
+        autoItem.target = self
+        autoItem.state = coordinator.isEnabled ? .on : .off
+        menu.addItem(autoItem)
+
+        let notificationItem = NSMenuItem(title: "알림", action: #selector(toggleNotifications), keyEquivalent: "")
+        notificationItem.target = self
+        notificationItem.state = meetingNotifier.isEnabled ? .on : .off
+        menu.addItem(notificationItem)
+
+        return menu
     }
 
     func handleUnexpectedStop(_ error: Error?) {

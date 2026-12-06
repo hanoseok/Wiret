@@ -30,8 +30,9 @@ final class AutoRecordingCoordinator {
     var isStartInFlightProvider: (() -> Bool)?
     /// 음성 메모 앱이 직접 녹음 중인지. 그동안에는 자동 녹음도 자동 중단도 하지 않는다.
     var isExternalRecordingProvider: (() -> Bool)?
-    /// 오늘의 일정 메뉴에서 사용자가 자동 녹음에서 빼 둔 회의.
-    var excludedMeetingIdsProvider: (() -> Set<String>)?
+    /// 자동 녹음에서 뺄 회의인지. 오늘의 일정 메뉴에서 뺀 회의와 기본으로 빠지는 "바쁨" 일정이 해당한다.
+    /// 기본으로 빠지는 회의는 저장되지 않아 식별자 목록으로는 알 수 없으므로 회의마다 묻는다.
+    var isMeetingExcludedProvider: ((Meeting) -> Bool)?
     /// 회의 알림이 켜져 있는지. 켜져 있으면 회의가 끝났을 때 녹음을 멈추지 않고 알림에 넘긴다.
     /// 사용자가 회의가 길어졌는지 보고 직접 끝낼 수 있게 하려는 것이다.
     var shouldHandOffEndProvider: (() -> Bool)?
@@ -279,10 +280,10 @@ final class AutoRecordingCoordinator {
             from: referenceDate.addingTimeInterval(-12 * 3600),
             to: referenceDate.addingTimeInterval(24 * 3600)
         )
-        guard let excluded = excludedMeetingIdsProvider?(), !excluded.isEmpty else {
+        guard let isExcluded = isMeetingExcludedProvider else {
             return meetings
         }
-        return meetings.filter { !excluded.contains($0.id) }
+        return meetings.filter { !isExcluded($0) }
     }
 
     private func refreshStatusAndPower() {
