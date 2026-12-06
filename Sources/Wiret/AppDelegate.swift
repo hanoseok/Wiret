@@ -5,6 +5,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let calendarSource: MeetingSource
     private let externalRecordingDetector: ExternalRecordingDetecting
     private let defaults: UserDefaults
+    /// AppKit이 상태 막대 아이콘 자리를 읽는 곳. 실제 앱에서는 표준 사용자 기본값이어야 하고,
+    /// 테스트는 실제 앱의 설정을 건드리지 않도록 별도 suite를 넣는다.
+    private let statusItemDefaults: UserDefaults
     private let voiceMemosImporter: VoiceMemosImporter
     private let shortcutInstaller: VoiceMemosShortcutInstaller
     private let launchAtLogin: LaunchAtLoginControlling
@@ -15,7 +18,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         didSet { updateMenu() }
     }
 
+    /// 숨은 아이콘을 되살릴 때 새 항목으로 바뀐다. 붙잡아 두지 말고 쓸 때마다 이 속성에서 읽는다.
     private(set) var statusItem: NSStatusItem!
+    /// 상태 막대 메뉴. 아이콘을 다시 만들어도 같은 메뉴를 붙이도록 따로 들고 있는다.
+    private(set) var statusMenu: NSMenu!
+    /// 상태 막대 메뉴가 열려 있는지. 열린 동안에는 아이콘을 다시 만들지 않는다.
+    private(set) var isStatusMenuOpen = false
+    private var lastStatusItemRecreation: Date?
+    private var statusItemCheckTimer: Timer?
+    private var screenParametersObserver: NSObjectProtocol?
     private(set) var startItem: NSMenuItem!
     private(set) var stopItem: NSMenuItem!
     private(set) var autoItem: NSMenuItem!
@@ -58,11 +69,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 자동 업데이트 확인 주기. 하루 종일 켜 두는 메뉴바 앱이라 너무 잦으면 API 호출만 낭비된다.
     private static let updateCheckInterval: TimeInterval = 6 * 3600
+    /// 아이콘이 숨었는지 확인하는 주기. 창 크기만 재는 가벼운 확인이라 자주 해도 부담이 없다.
+    private static let statusItemCheckInterval: TimeInterval = 60
+    /// 디스플레이를 연결·해제한 직후에는 메뉴 막대 배치가 끝나지 않아 잠시 기다렸다가 확인한다.
+    private static let screenChangeSettleDelay: TimeInterval = 2
     private var wakeObserver: NSObjectProtocol?
     var suppressAlertsForTesting = false
 
     init(
         defaults: UserDefaults = .standard,
+        statusItemDefaults: UserDefaults = .standard,
         voiceMemosImporter: VoiceMemosImporter = VoiceMemosImporter(),
         shortcutInstaller: VoiceMemosShortcutInstaller = VoiceMemosShortcutInstaller(),
         calendarSource: MeetingSource = EventKitMeetingSource(),
@@ -76,6 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     ) {
         self.updateCoordinator = updateCoordinator
         self.defaults = defaults
+        self.statusItemDefaults = statusItemDefaults
         self.calendarSource = calendarSource
         self.externalRecordingDetector = externalRecordingDetector
         self.voiceMemosImporter = voiceMemosImporter
@@ -107,12 +124,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     deinit {
         updateTimer?.invalidate()
+        statusItemCheckTimer?.invalidate()
         if let wakeObserver {
             NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver)
+        }
+        if let screenParametersObserver {
+            NotificationCenter.default.removeObserver(screenParametersObserver)
         }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
+        // 사용자가 ⌘ 드래그로 옮긴 자리보다 항상 보이는 쪽을 택해, 실행할 때마다 오른쪽 끝에 다시 고정한다.
+        StatusItemPlacement.pin(in: statusItemDefaults)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
 
         let menu = NSMenu()
@@ -204,6 +227,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         // 단축어는 Wiret 밖에서도 추가·삭제되므로 메뉴를 열 때마다 상태를 다시 읽는다.
         menu.delegate = self
+        statusMenu = menu
         statusItem.menu = menu
 
         buildMainMenu()
@@ -259,8 +283,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         updateMenu()
 
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.warnIfStatusItemHidden()
+            self?.recoverStatusItemAtLaunch()
         }
+        startStatusItemChecks()
 
         startUpdateChecks()
     }
@@ -285,6 +310,77 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             rightArea: screen.auxiliaryTopRightArea,
             screenFrame: screen.frame
         )
+    }
+
+    // MARK: - 숨은 아이콘 되살리기
+
+    /// 실행 직후에는 먼저 되살려 보고, 그래도 숨어 있을 때만 안내 창을 띄운다.
+    private func recoverStatusItemAtLaunch() {
+        // 테스트 중에 항목이 갈아끼워지면 검증 중인 statusItem이 바뀌어 버린다.
+        if suppressAlertsForTesting { return }
+        guard recoverStatusItemIfHidden() else { return }
+        // 새 항목은 다음 배치가 끝나야 자리를 잡으므로 잠시 뒤에 다시 본다.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.warnIfStatusItemHidden()
+        }
+    }
+
+    /// 디스플레이 연결·해제와 일정 주기마다 아이콘이 숨었는지 본다. 메뉴 막대 폭이 바뀌거나 다른 앱 아이콘이
+    /// 늘면 실행할 때는 보이던 아이콘도 숨을 수 있다.
+    private func startStatusItemChecks() {
+        screenParametersObserver = NotificationCenter.default.addObserver(
+            forName: NSApplication.didChangeScreenParametersNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + Self.screenChangeSettleDelay) { [weak self] in
+                self?.checkStatusItemVisibility()
+            }
+        }
+
+        let timer = Timer.scheduledTimer(withTimeInterval: Self.statusItemCheckInterval, repeats: true) { [weak self] _ in
+            self?.checkStatusItemVisibility()
+        }
+        // 정확한 시각이 중요하지 않으니 다른 타이머와 묶어 깨어나도록 여유를 준다.
+        timer.tolerance = 10
+        statusItemCheckTimer = timer
+    }
+
+    private func checkStatusItemVisibility() {
+        if suppressAlertsForTesting { return }
+        recoverStatusItemIfHidden()
+    }
+
+    /// 아이콘이 숨어 있으면 자리를 다시 고정하고 항목을 새로 만든다.
+    /// - Returns: 숨어 있어서 다시 만들었는지. 실행 직후 안내 창을 띄울지 판단하는 데 쓴다.
+    @discardableResult
+    private func recoverStatusItemIfHidden(now: Date = Date()) -> Bool {
+        let shouldRecreate = StatusItemRecovery.shouldRecreate(
+            isVisible: isStatusItemVisibleInMenuBar,
+            isMenuOpen: isStatusMenuOpen,
+            lastAttempt: lastStatusItemRecreation,
+            now: now
+        )
+        guard shouldRecreate else { return false }
+        recreateStatusItem(now: now)
+        return true
+    }
+
+    /// AppKit은 만들 때만 저장된 자리를 읽으므로, 자리를 옮기려면 항목을 지우고 새로 만들어야 한다.
+    private func recreateStatusItem(now: Date) {
+        lastStatusItemRecreation = now
+        if let statusItem {
+            NSStatusBar.system.removeStatusItem(statusItem)
+        }
+        StatusItemPlacement.pin(in: statusItemDefaults)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        statusItem.menu = statusMenu
+        // 새 버튼에는 이미지가 없으니 지금 녹음 상태에 맞는 아이콘과 색을 다시 입힌다.
+        updateMenu()
+    }
+
+    func recreateStatusItemForTesting() {
+        recreateStatusItem(now: Date())
     }
 
     private func warnIfStatusItemHidden() {
@@ -414,12 +510,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             reloadTodayMeetingItems()
             return
         }
+        if menu === statusMenu {
+            isStatusMenuOpen = true
+        }
         refreshShortcutItem()
         // 로그인 항목은 시스템 설정에서도 켜고 끌 수 있으므로 열 때마다 실제 상태를 다시 읽는다.
         refreshLaunchAtLoginItem()
         // 며칠 전의 "최신 버전입니다"가 남아 있으면 지금도 최신인 것처럼 읽힌다. 확인 중일 때만 그대로 둔다.
         if updateCheckStatus != .checking {
             updateCheckStatus = .idle
+        }
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        if menu === statusMenu {
+            isStatusMenuOpen = false
         }
     }
 
