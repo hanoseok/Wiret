@@ -123,6 +123,8 @@ private struct LaunchAtLoginTestError: Error {}
 
 final class AppDelegateTests: XCTestCase {
     private let suiteName = "WiretAppDelegateTests"
+    /// 상태 막대 아이콘 자리는 표준 사용자 기본값에 쓰이므로, 다른 설정과 섞이지 않게 따로 받는다.
+    private let statusItemSuiteName = "WiretAppDelegateTests.statusItem"
     private var delegate: AppDelegate!
     private var shortcutRunner: StubShortcutRunner!
     private var shortcutInstaller: StubShortcutInstaller!
@@ -134,6 +136,7 @@ final class AppDelegateTests: XCTestCase {
         setenv("WIRET_SUPPRESS_HIDDEN_ALERT", "1", 1)
         let testDefaults = UserDefaults(suiteName: suiteName)!
         testDefaults.removePersistentDomain(forName: suiteName)
+        UserDefaults(suiteName: statusItemSuiteName)!.removePersistentDomain(forName: statusItemSuiteName)
         _ = NSApplication.shared
         shortcutRunner = StubShortcutRunner()
         shortcutInstaller = StubShortcutInstaller()
@@ -145,6 +148,7 @@ final class AppDelegateTests: XCTestCase {
         ]
         delegate = AppDelegate(
             defaults: testDefaults,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
             voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
             shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
             calendarSource: calendarSource,
@@ -157,6 +161,7 @@ final class AppDelegateTests: XCTestCase {
     override func tearDown() {
         NSStatusBar.system.removeStatusItem(delegate.statusItem)
         UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
+        UserDefaults(suiteName: statusItemSuiteName)?.removePersistentDomain(forName: statusItemSuiteName)
         shortcutRunner = nil
         shortcutInstaller = nil
         calendarSource = nil
@@ -189,6 +194,73 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertTrue(menu.items[13].isSeparatorItem)
         XCTAssertEqual(menu.items[14].title, "종료")
         XCTAssertFalse(menu.autoenablesItems)
+    }
+
+    // MARK: - 상태 막대 아이콘 자리
+
+    /// 실행할 때 아이콘 자리를 오른쪽 끝에 고정해야 노치 뒤로 숨지 않는다.
+    func testLaunchPinsStatusItemPositionInInjectedDefaults() {
+        let statusItemDefaults = UserDefaults(suiteName: statusItemSuiteName)!
+
+        XCTAssertEqual(
+            statusItemDefaults.double(forKey: StatusItemPlacement.preferredPositionKey(for: "Item-0")),
+            StatusItemPlacement.pinnedStatusItemPosition
+        )
+    }
+
+    /// 아이콘을 다시 만들어도 같은 메뉴와 지금 상태의 아이콘이 붙어 있어야 한다.
+    func testRecreatingStatusItemKeepsMenuAndImage() {
+        let oldItem = delegate.statusItem
+        let menu = delegate.statusMenu
+
+        delegate.recreateStatusItemForTesting()
+
+        XCTAssertFalse(delegate.statusItem === oldItem)
+        XCTAssertTrue(delegate.statusItem.menu === menu)
+        XCTAssertNotNil(delegate.statusItem.button?.image)
+        XCTAssertNil(delegate.statusItem.button?.contentTintColor)
+    }
+
+    /// 녹음 중에 다시 만들면 빨간 아이콘을 이어받아야 한다.
+    func testRecreatingStatusItemWhileRecordingKeepsRecordingTint() {
+        delegate.state = .recording
+
+        delegate.recreateStatusItemForTesting()
+
+        XCTAssertEqual(delegate.statusItem.button?.contentTintColor, .systemRed)
+        delegate.state = .idle
+    }
+
+    /// 다시 만들기 전에 자리를 다시 고정한다. 그사이 ⌘ 드래그로 옮겼어도 오른쪽 끝으로 돌아온다.
+    func testRecreatingStatusItemPinsPositionAgain() {
+        let statusItemDefaults = UserDefaults(suiteName: statusItemSuiteName)!
+        let key = StatusItemPlacement.preferredPositionKey(for: "Item-0")
+        statusItemDefaults.set(900, forKey: key)
+
+        delegate.recreateStatusItemForTesting()
+
+        XCTAssertEqual(statusItemDefaults.double(forKey: key), StatusItemPlacement.pinnedStatusItemPosition)
+    }
+
+    /// 메뉴가 열린 동안에는 아이콘을 다시 만들지 않도록 열림 상태를 따라간다.
+    func testStatusMenuOpenStateFollowsMenuDelegate() {
+        XCTAssertFalse(delegate.isStatusMenuOpen)
+
+        delegate.menuWillOpen(delegate.statusMenu)
+        XCTAssertTrue(delegate.isStatusMenuOpen)
+
+        delegate.menuDidClose(delegate.statusMenu)
+        XCTAssertFalse(delegate.isStatusMenuOpen)
+    }
+
+    /// 하위 메뉴가 열리고 닫히는 것은 상태 막대 메뉴의 열림 상태와 무관하다.
+    func testSubmenuDoesNotChangeStatusMenuOpenState() {
+        guard let calendarMenu = delegate.calendarItem.submenu else { return XCTFail("캘린더 하위 메뉴가 없습니다") }
+        delegate.menuWillOpen(delegate.statusMenu)
+
+        delegate.menuDidClose(calendarMenu)
+
+        XCTAssertTrue(delegate.isStatusMenuOpen)
     }
 
     // MARK: - Dock
@@ -308,6 +380,7 @@ final class AppDelegateTests: XCTestCase {
         )
         let versionedDelegate = AppDelegate(
             defaults: UserDefaults(suiteName: suiteName)!,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
             voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
             shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
             calendarSource: calendarSource,
@@ -343,6 +416,7 @@ final class AppDelegateTests: XCTestCase {
         )
         let versionedDelegate = AppDelegate(
             defaults: UserDefaults(suiteName: suiteName)!,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
             voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
             shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
             calendarSource: calendarSource,
@@ -756,6 +830,7 @@ final class AppDelegateTests: XCTestCase {
 
         let relaunched = AppDelegate(
             defaults: UserDefaults(suiteName: suiteName)!,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
             voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
             shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
             calendarSource: calendarSource,
@@ -1077,6 +1152,7 @@ final class AppDelegateTests: XCTestCase {
 
         let relaunched = AppDelegate(
             defaults: UserDefaults(suiteName: suiteName)!,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
             voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
             shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
             calendarSource: calendarSource,
