@@ -76,9 +76,9 @@ final class MeetingExclusionStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    private func meeting(id: String, startOffset: TimeInterval = 0) -> Meeting {
+    private func meeting(id: String, title: String? = nil, startOffset: TimeInterval = 0) -> Meeting {
         let start = now.addingTimeInterval(startOffset)
-        return Meeting(id: id, title: id, start: start, end: start.addingTimeInterval(3600))
+        return Meeting(id: id, title: title ?? id, start: start, end: start.addingTimeInterval(3600))
     }
 
     /// 기본은 모두 포함이다. 새 회의가 생겨도 손대지 않아야 녹음된다.
@@ -105,6 +105,78 @@ final class MeetingExclusionStoreTests: XCTestCase {
         let reopened = MeetingExclusionStore(defaults: defaults)
 
         XCTAssertEqual(reopened.excludedIDs, ["m1"])
+    }
+
+    // MARK: - 기본으로 빠지는 "바쁨" 일정
+
+    /// Google 캘린더의 자리 표시 일정은 한국어 환경에서 "바쁨", 영어 환경에서 "Busy"로 보인다.
+    func testDefaultRuleMatchesBusyPlaceholderTitles() {
+        for title in ["바쁨", " 바쁨 ", "Busy", "busy", "BUSY\n"] {
+            XCTAssertTrue(
+                MeetingExclusionStore.isExcludedByDefault(meeting(id: "m", title: title)),
+                "\(title.debugDescription)는 기본으로 빠져야 합니다"
+            )
+        }
+    }
+
+    /// 제목에 "바쁨"이 들어갔을 뿐인 회의는 실제 회의라 그대로 둔다.
+    func testDefaultRuleLeavesOrdinaryMeetingsAlone() {
+        for title in ["주간 회의", "바쁨 해소 회의", "Busy season review", ""] {
+            XCTAssertFalse(
+                MeetingExclusionStore.isExcludedByDefault(meeting(id: "m", title: title)),
+                "\(title.debugDescription)는 기본으로 포함돼야 합니다"
+            )
+        }
+    }
+
+    /// 손대지 않은 "바쁨" 일정은 빠지지만, 기본값이라 따로 저장하지 않는다.
+    func testBusyMeetingIsExcludedByDefaultWithoutStoringIt() {
+        XCTAssertTrue(store.isExcluded(meeting(id: "b1", title: "바쁨")))
+        XCTAssertTrue(store.excludedIDs.isEmpty)
+        XCTAssertTrue(store.includedIDs.isEmpty)
+    }
+
+    /// 켠 "바쁨" 일정은 앱을 다시 켜도 켜진 채여야 하고, 다시 끄면 기본값이라 기록이 사라진다.
+    func testIncludingBusyMeetingPersistsAndTurningItOffRemovesTheOverride() {
+        let busy = meeting(id: "b1", title: "바쁨")
+
+        store.setExcluded(false, meeting: busy)
+
+        let reopened = MeetingExclusionStore(defaults: defaults)
+        XCTAssertFalse(reopened.isExcluded(busy))
+        XCTAssertEqual(reopened.includedIDs, ["b1"])
+        XCTAssertTrue(reopened.excludedIDs.isEmpty)
+
+        reopened.setExcluded(true, meeting: busy)
+
+        XCTAssertTrue(reopened.isExcluded(busy))
+        XCTAssertTrue(reopened.includedIDs.isEmpty)
+        XCTAssertTrue(reopened.excludedIDs.isEmpty)
+    }
+
+    /// 일반 회의를 다시 켜면 기본값이라 켠 기록도 남기지 않는다.
+    func testIncludingOrdinaryMeetingAgainStoresNothing() {
+        let m = meeting(id: "m1", title: "주간 회의")
+        store.setExcluded(true, meeting: m)
+
+        store.setExcluded(false, meeting: m)
+
+        XCTAssertFalse(store.isExcluded(m))
+        XCTAssertTrue(store.excludedIDs.isEmpty)
+        XCTAssertTrue(store.includedIDs.isEmpty)
+    }
+
+    /// 켠 기록도 반복 일정마다 쌓이므로 뺀 기록과 같이 정리돼야 한다.
+    func testPruneCleansBothExcludedAndIncludedRecords() {
+        store.setExcluded(true, meeting: meeting(id: "old-excluded", startOffset: -5 * 24 * 3600))
+        store.setExcluded(false, meeting: meeting(id: "old-busy", title: "바쁨", startOffset: -5 * 24 * 3600))
+        store.setExcluded(true, meeting: meeting(id: "today-excluded"))
+        store.setExcluded(false, meeting: meeting(id: "today-busy", title: "바쁨"))
+
+        store.prune(now: now)
+
+        XCTAssertEqual(store.excludedIDs, ["today-excluded"])
+        XCTAssertEqual(store.includedIDs, ["today-busy"])
     }
 
     /// 반복 일정은 회차마다 식별자가 달라 기록이 계속 쌓인다.

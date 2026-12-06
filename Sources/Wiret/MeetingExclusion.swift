@@ -17,15 +17,20 @@ enum TodaySchedule {
     }
 }
 
-/// 자동 녹음에서 빼 둔 회의를 기억한다.
+/// 자동 녹음·알림에서 뺄 회의를 정하고, 사용자가 바꾼 것을 기억한다.
 ///
-/// 기본값은 "모두 포함"이다. 사용자가 뺀 것만 저장하므로, 새로 생긴 회의는 따로 손대지 않아도
-/// 자동 녹음 대상이 된다.
+/// 기본값은 "모두 포함"이고, Google 캘린더의 "바쁨" 일정만 기본으로 빠진다(`isExcludedByDefault`).
+/// 기본값과 다르게 고른 것만 저장하므로, 새로 생긴 회의는 따로 손대지 않아도 기본 규칙을 따른다.
+/// 기본 규칙으로 빠지는 회의는 저장하지 않으므로 식별자 목록만으로는 제외 여부를 알 수 없다.
+/// 제외 여부는 항상 `isExcluded(_:)`로 묻는다.
 ///
 /// 회의 식별자에는 시작 시각이 섞여 있어 같은 반복 일정이라도 회차마다 다르다. 그대로 두면
 /// 기록이 무한히 쌓이므로 시작 시각을 함께 저장해 지난 것은 지운다.
 final class MeetingExclusionStore {
-    private static let key = "excludedMeetingIDs"
+    /// 사용자가 직접 뺀 회의.
+    private static let excludedKey = "excludedMeetingIDs"
+    /// 기본으로 빠지는 회의를 사용자가 다시 켠 것.
+    private static let includedKey = "includedMeetingIDs"
     /// 지난 회의 기록을 얼마나 남겨 둘지. 시계가 조금 어긋나도 오늘 것이 지워지지 않을 만큼 넉넉히 둔다.
     private static let retention: TimeInterval = 2 * 24 * 3600
 
@@ -35,36 +40,63 @@ final class MeetingExclusionStore {
         self.defaults = defaults
     }
 
-    /// 제외한 회의 식별자 → 회의 시작 시각(epoch).
-    private var storage: [String: Double] {
-        get { defaults.dictionary(forKey: Self.key) as? [String: Double] ?? [:] }
-        set { defaults.set(newValue, forKey: Self.key) }
+    /// 사용자가 손대지 않았을 때 빠지는 회의인지.
+    ///
+    /// Google 캘린더가 다른 캘린더의 일정을 제목 없이 "바쁨"(영어 환경은 "Busy")으로만 보여 주는
+    /// 자리 표시 일정이다. 실제 회의인지 알 수 없어 녹음하거나 알릴 이유가 없다.
+    static func isExcludedByDefault(_ meeting: Meeting) -> Bool {
+        let title = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
+        return title == "바쁨" || title.caseInsensitiveCompare("Busy") == .orderedSame
     }
 
+    /// 회의 식별자 → 회의 시작 시각(epoch).
+    private func overrides(forKey key: String) -> [String: Double] {
+        defaults.dictionary(forKey: key) as? [String: Double] ?? [:]
+    }
+
+    /// 사용자가 직접 뺀 회의. 기본 규칙으로 빠지는 회의는 들어 있지 않다.
     var excludedIDs: Set<String> {
-        Set(storage.keys)
+        Set(overrides(forKey: Self.excludedKey).keys)
+    }
+
+    /// 기본으로 빠지지만 사용자가 다시 켠 회의.
+    var includedIDs: Set<String> {
+        Set(overrides(forKey: Self.includedKey).keys)
     }
 
     func isExcluded(_ meeting: Meeting) -> Bool {
-        storage[meeting.id] != nil
+        if overrides(forKey: Self.includedKey)[meeting.id] != nil { return false }
+        if overrides(forKey: Self.excludedKey)[meeting.id] != nil { return true }
+        return Self.isExcludedByDefault(meeting)
     }
 
+    /// 기본값과 같아지면 기록을 지운다. 남겨 두면 나중에 기본 규칙이 바뀌어도 이 회의만 예전 값에 묶인다.
     func setExcluded(_ excluded: Bool, meeting: Meeting) {
-        var current = storage
-        if excluded {
-            current[meeting.id] = meeting.start.timeIntervalSince1970
-        } else {
-            current.removeValue(forKey: meeting.id)
+        var excludedOverrides = overrides(forKey: Self.excludedKey)
+        var includedOverrides = overrides(forKey: Self.includedKey)
+        excludedOverrides.removeValue(forKey: meeting.id)
+        includedOverrides.removeValue(forKey: meeting.id)
+        if excluded != Self.isExcludedByDefault(meeting) {
+            let start = meeting.start.timeIntervalSince1970
+            if excluded {
+                excludedOverrides[meeting.id] = start
+            } else {
+                includedOverrides[meeting.id] = start
+            }
         }
-        storage = current
+        defaults.set(excludedOverrides, forKey: Self.excludedKey)
+        defaults.set(includedOverrides, forKey: Self.includedKey)
     }
 
     /// 보관 기간이 지난 기록을 지운다.
     func prune(now: Date = Date()) {
         let cutoff = now.addingTimeInterval(-Self.retention).timeIntervalSince1970
-        let kept = storage.filter { $0.value >= cutoff }
-        if kept.count != storage.count {
-            storage = kept
+        for key in [Self.excludedKey, Self.includedKey] {
+            let current = overrides(forKey: key)
+            let kept = current.filter { $0.value >= cutoff }
+            if kept.count != current.count {
+                defaults.set(kept, forKey: key)
+            }
         }
     }
 }

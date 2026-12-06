@@ -78,7 +78,7 @@ final class MeetingNotificationCoordinatorTests: XCTestCase {
         notifier.isAutoEnabledProvider = { [weak self] in self?.isAutoEnabled ?? false }
         notifier.isAutoRecordingProvider = { [weak self] in self?.isAutoRecording ?? false }
         notifier.isExternalRecordingProvider = { [weak self] in self?.isExternalRecording ?? false }
-        notifier.excludedMeetingIdsProvider = { [weak self] in self?.excludedIds ?? [] }
+        notifier.isMeetingExcludedProvider = { [weak self] in self?.excludedIds.contains($0.id) ?? false }
         notifier.onPrompt = { [weak self] in self?.prompts.append($0) }
         notifier.onPromptObsolete = { [weak self] in self?.obsoleteCount += 1 }
         notifier.onStart = { [weak self] in self?.startedMeetings.append($0) }
@@ -401,6 +401,43 @@ final class MeetingNotificationCoordinatorTests: XCTestCase {
         notifier.setEnabled(true)
 
         XCTAssertTrue(prompts.isEmpty)
+    }
+
+    /// "바쁨"은 내용을 알 수 없는 자리 표시 일정이라 기본으로 묻지 않는다.
+    func testNoStartPromptForBusyMeetingByDefault() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        source.meetingsToReturn = [Meeting(
+            id: "busy",
+            title: "바쁨",
+            start: currentDate.addingTimeInterval(-60),
+            end: currentDate.addingTimeInterval(600)
+        )]
+        let notifier = makeNotifier()
+        notifier.isMeetingExcludedProvider = { store.isExcluded($0) }
+
+        notifier.setEnabled(true)
+
+        XCTAssertTrue(prompts.isEmpty)
+    }
+
+    /// 사용자가 오늘의 일정에서 켠 "바쁨" 일정은 평소처럼 묻는다.
+    func testStartPromptForBusyMeetingOnceUserIncludesIt() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        let busy = Meeting(
+            id: "busy",
+            title: "바쁨",
+            start: currentDate.addingTimeInterval(-60),
+            end: currentDate.addingTimeInterval(600)
+        )
+        source.meetingsToReturn = [busy]
+        let notifier = makeNotifier()
+        notifier.isMeetingExcludedProvider = { store.isExcluded($0) }
+        notifier.setEnabled(true)
+
+        store.setExcluded(false, meeting: busy)
+        notifier.tick()
+
+        XCTAssertEqual(prompts, [.start(busy)])
     }
 
     func testStartPromptBecomesObsoleteWhenMeetingEnds() {

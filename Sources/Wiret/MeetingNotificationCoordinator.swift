@@ -53,8 +53,9 @@ final class MeetingNotificationCoordinator {
     var isAutoRecordingProvider: (() -> Bool)?
     /// 음성 메모 앱이 직접 녹음 중인지. 그동안에는 시작 알림을 띄우지 않는다.
     var isExternalRecordingProvider: (() -> Bool)?
-    /// 오늘의 일정 메뉴에서 뺀 회의. 녹음하고 싶지 않다는 뜻이므로 알림도 띄우지 않는다.
-    var excludedMeetingIdsProvider: (() -> Set<String>)?
+    /// 오늘의 일정 메뉴에서 뺀 회의인지(기본으로 빠지는 "바쁨" 일정 포함). 녹음하고 싶지 않다는
+    /// 뜻이므로 알림도 띄우지 않는다.
+    var isMeetingExcludedProvider: ((Meeting) -> Bool)?
 
     private(set) var pendingPrompt: MeetingNotificationPrompt?
     /// "몇 분 후 종료"로 예약한 중단 시각.
@@ -330,10 +331,10 @@ final class MeetingNotificationCoordinator {
             from: referenceDate.addingTimeInterval(-12 * 3600),
             to: referenceDate.addingTimeInterval(24 * 3600)
         )
-        guard let excluded = excludedMeetingIdsProvider?(), !excluded.isEmpty else {
+        guard let isExcluded = isMeetingExcludedProvider else {
             return meetings
         }
-        return meetings.filter { !excluded.contains($0.id) }
+        return meetings.filter { !isExcluded($0) }
     }
 
     private func startTimer() {
