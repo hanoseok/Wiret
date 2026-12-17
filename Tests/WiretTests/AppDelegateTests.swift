@@ -159,7 +159,7 @@ final class AppDelegateTests: XCTestCase {
     }
 
     override func tearDown() {
-        NSStatusBar.system.removeStatusItem(delegate.statusItem)
+        if let item = delegate.statusItem { NSStatusBar.system.removeStatusItem(item) }
         UserDefaults(suiteName: suiteName)?.removePersistentDomain(forName: suiteName)
         UserDefaults(suiteName: statusItemSuiteName)?.removePersistentDomain(forName: statusItemSuiteName)
         shortcutRunner = nil
@@ -175,24 +175,25 @@ final class AppDelegateTests: XCTestCase {
             XCTFail("menu missing")
             return
         }
-        XCTAssertEqual(menu.items.count, 15)
+        XCTAssertEqual(menu.items.count, 16)
         XCTAssertEqual(menu.items[0].title, "녹음 시작")
         XCTAssertEqual(menu.items[1].title, "녹음 중단")
         XCTAssertTrue(menu.items[2].isSeparatorItem)
         XCTAssertEqual(menu.items[3].title, "자동")
         XCTAssertEqual(menu.items[4].title, "알림")
         XCTAssertEqual(menu.items[5].title, "로그인 시 실행")
-        XCTAssertFalse(menu.items[6].isEnabled)
-        XCTAssertEqual(menu.items[7].title, "캘린더")
-        XCTAssertNotNil(menu.items[7].submenu)
-        XCTAssertEqual(menu.items[8].title, "오늘의 일정")
-        XCTAssertEqual(menu.items[9].title, "업데이트 확인")
-        XCTAssertEqual(menu.items[10].title, delegate.versionItem.title)
-        XCTAssertFalse(menu.items[10].isEnabled)
-        XCTAssertEqual(menu.items[11].title, "음성 메모로 보내기")
-        XCTAssertEqual(menu.items[12].title, "음성 메모 단축어 삭제")
-        XCTAssertTrue(menu.items[13].isSeparatorItem)
-        XCTAssertEqual(menu.items[14].title, "종료")
+        XCTAssertEqual(menu.items[6].title, "메뉴 막대에 표시")
+        XCTAssertFalse(menu.items[7].isEnabled)
+        XCTAssertEqual(menu.items[8].title, "캘린더")
+        XCTAssertNotNil(menu.items[8].submenu)
+        XCTAssertEqual(menu.items[9].title, "오늘의 일정")
+        XCTAssertEqual(menu.items[10].title, "업데이트 확인")
+        XCTAssertEqual(menu.items[11].title, delegate.versionItem.title)
+        XCTAssertFalse(menu.items[11].isEnabled)
+        XCTAssertEqual(menu.items[12].title, "음성 메모로 보내기")
+        XCTAssertEqual(menu.items[13].title, "음성 메모 단축어 삭제")
+        XCTAssertTrue(menu.items[14].isSeparatorItem)
+        XCTAssertEqual(menu.items[15].title, "종료")
         XCTAssertFalse(menu.autoenablesItems)
     }
 
@@ -272,18 +273,20 @@ final class AppDelegateTests: XCTestCase {
     func testDockMenuWhileIdle() {
         guard let menu = dockMenu() else { return XCTFail("Dock 메뉴가 없습니다") }
 
-        XCTAssertEqual(menu.items.map(\.title), ["녹음 시작", "녹음 중단", "", "자동", "알림"])
+        XCTAssertEqual(menu.items.map(\.title), ["녹음 시작", "녹음 중단", "", "자동", "알림", "메뉴 막대에 표시"])
         XCTAssertTrue(menu.items[2].isSeparatorItem)
         XCTAssertFalse(menu.autoenablesItems)
         XCTAssertTrue(menu.items[0].isEnabled)
         XCTAssertFalse(menu.items[1].isEnabled)
         XCTAssertEqual(menu.items[3].state, .off)
         XCTAssertEqual(menu.items[4].state, .off)
+        XCTAssertEqual(menu.items[5].state, .on)
         // 상태 막대 메뉴와 같은 동작을 불러야 두 메뉴의 결과가 어긋나지 않는다.
         XCTAssertEqual(menu.items[0].action, delegate.startItem.action)
         XCTAssertEqual(menu.items[1].action, delegate.stopItem.action)
         XCTAssertEqual(menu.items[3].action, delegate.autoItem.action)
         XCTAssertEqual(menu.items[4].action, delegate.notificationItem.action)
+        XCTAssertEqual(menu.items[5].action, delegate.menuBarIconItem.action)
         XCTAssertTrue(menu.items.filter { !$0.isSeparatorItem }.allSatisfy { $0.target === delegate })
     }
 
@@ -307,7 +310,7 @@ final class AppDelegateTests: XCTestCase {
 
         XCTAssertFalse(zip(first.items, second.items).contains { $0 === $1 })
         XCTAssertFalse(first.items.contains { item in statusMenu.items.contains { $0 === item } })
-        XCTAssertEqual(statusMenu.items.count, 15)
+        XCTAssertEqual(statusMenu.items.count, 16)
     }
 
     func testDockMenuAutoItemTogglesAuto() {
@@ -318,6 +321,90 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertTrue(delegate.coordinator.isEnabled)
         XCTAssertEqual(delegate.autoItem.state, .on)
         XCTAssertEqual(dockMenu()?.items[3].state, .on)
+    }
+
+    func testDockMenuMenuBarIconItemTogglesSetting() {
+        guard let item = dockMenu()?.items[5] else { return XCTFail("Dock 메뉴가 없습니다") }
+        XCTAssertEqual(item.state, .on)
+
+        _ = delegate.perform(item.action!, with: item)
+
+        XCTAssertFalse(delegate.isMenuBarIconEnabled)
+        XCTAssertNil(delegate.statusItem)
+        XCTAssertEqual(dockMenu()?.items[5].state, .off)
+
+        guard let again = dockMenu()?.items[5] else { return XCTFail("Dock 메뉴가 없습니다") }
+        _ = delegate.perform(again.action!, with: again)
+
+        XCTAssertTrue(delegate.isMenuBarIconEnabled)
+        XCTAssertNotNil(delegate.statusItem)
+        XCTAssertEqual(dockMenu()?.items[5].state, .on)
+    }
+
+    // MARK: - 메뉴 막대에 표시
+
+    private var isolatedDefaults: UserDefaults { UserDefaults(suiteName: suiteName)! }
+
+    func testMenuBarIconIsOnByDefault() {
+        XCTAssertTrue(delegate.isMenuBarIconEnabled)
+        XCTAssertNotNil(delegate.statusItem)
+        XCTAssertEqual(delegate.menuBarIconItem.state, .on)
+    }
+
+    func testTogglingMenuBarIconOffRemovesStatusItemAndPersists() {
+        delegate.toggleMenuBarIcon()
+
+        XCTAssertNil(delegate.statusItem)
+        XCTAssertEqual(isolatedDefaults.object(forKey: "showInMenuBar") as? Bool, false)
+        XCTAssertEqual(delegate.menuBarIconItem.state, .off)
+        XCTAssertNotNil(delegate.statusMenu, "Dock에서 열 메뉴는 남아 있어야 합니다")
+    }
+
+    func testTogglingMenuBarIconOnRecreatesStatusItem() {
+        delegate.toggleMenuBarIcon()
+
+        delegate.toggleMenuBarIcon()
+
+        XCTAssertNotNil(delegate.statusItem)
+        XCTAssertTrue(delegate.statusItem.menu === delegate.statusMenu)
+        XCTAssertNotNil(delegate.statusItem.button?.image)
+        XCTAssertEqual(isolatedDefaults.object(forKey: "showInMenuBar") as? Bool, true)
+        XCTAssertEqual(delegate.menuBarIconItem.state, .on)
+    }
+
+    func testLaunchWithMenuBarIconOffCreatesNoStatusItem() {
+        let defaults = UserDefaults(suiteName: statusItemSuiteName + ".off")!
+        defaults.removePersistentDomain(forName: statusItemSuiteName + ".off")
+        defaults.set(false, forKey: "showInMenuBar")
+        defer { defaults.removePersistentDomain(forName: statusItemSuiteName + ".off") }
+        let offDelegate = AppDelegate(
+            defaults: defaults,
+            statusItemDefaults: UserDefaults(suiteName: statusItemSuiteName)!,
+            voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
+            shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
+            calendarSource: calendarSource,
+            launchAtLogin: launchAtLogin
+        )
+        offDelegate.suppressAlertsForTesting = true
+
+        offDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+
+        XCTAssertNil(offDelegate.statusItem)
+        XCTAssertEqual(offDelegate.menuBarIconItem.state, .off)
+        XCTAssertNotNil(offDelegate.statusMenu)
+    }
+
+    /// 아이콘이 없어도 녹음 상태 갱신과 되살리기 경로가 죽거나 항목을 만들지 않아야 한다.
+    func testNoStatusItemIsCreatedWhileMenuBarIconIsOff() {
+        delegate.toggleMenuBarIcon()
+
+        delegate.state = .recording
+        delegate.state = .idle
+        delegate.recreateStatusItemForTesting()
+        delegate.menuWillOpen(delegate.statusMenu)
+        delegate.menuDidClose(delegate.statusMenu)
+
+        XCTAssertNil(delegate.statusItem)
     }
 
     /// Dock 아이콘이 생기면 활성화될 때 앱 메뉴가 보인다. ⌘Q는 녹음을 저장하는 종료 경로를 타야 한다.
@@ -471,7 +558,7 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual((versionedDelegate.updateItem.view as? MenuActionItemView)?.title, "최신 버전입니다")
         XCTAssertTrue(versionedDelegate.updateItem.isEnabled, "다시 눌러 확인할 수 있어야 합니다")
         XCTAssertNil(versionedDelegate.updateAvailableItem)
-        XCTAssertEqual(versionedDelegate.statusItem.menu?.items.count, 15)
+        XCTAssertEqual(versionedDelegate.statusItem.menu?.items.count, 16)
     }
 
     func testManualCheckShowsUpdateButtonRightAfterUpdateItem() {
@@ -493,7 +580,7 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(button.title, "0.0.13-SNAPSHOT으로 업데이트")
         XCTAssertTrue(button.isEnabled)
         XCTAssertEqual(versionedDelegate.updateItem.title, "업데이트 확인")
-        XCTAssertEqual(menu.items.count, 16)
+        XCTAssertEqual(menu.items.count, 17)
     }
 
     func testManualCheckFailureShowsRetryTitle() {
@@ -582,7 +669,7 @@ final class AppDelegateTests: XCTestCase {
         let menu = versionedDelegate.statusItem.menu!
         XCTAssertEqual(menu.items.filter { $0.title.hasSuffix("으로 업데이트") }.count, 1)
         XCTAssertEqual(versionedDelegate.updateAvailableItem?.title, "0.0.14-SNAPSHOT으로 업데이트")
-        XCTAssertEqual(menu.items.count, 16)
+        XCTAssertEqual(menu.items.count, 17)
     }
 
     /// 내려받는 동안에는 또 누르지 못하게 막고, 실패하면 다시 누를 수 있게 되돌린다.

@@ -32,6 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private(set) var autoItem: NSMenuItem!
     private(set) var notificationItem: NSMenuItem!
     private(set) var launchAtLoginItem: NSMenuItem!
+    private(set) var menuBarIconItem: NSMenuItem!
     private(set) var autoStatusItem: NSMenuItem!
     private(set) var calendarItem: NSMenuItem!
     private(set) var todayScheduleItem: NSMenuItem!
@@ -102,6 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private static let voiceMemosImportKey = "voiceMemosImportEnabled"
+    private static let menuBarIconKey = "showInMenuBar"
     private static let selectedCalendarsKey = "selectedCalendarIDs"
 
     /// 사용자가 고른 캘린더 식별자. 비어 있으면 자동(Google 우선)으로 동작한다.
@@ -111,6 +113,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
             defaults.set(Array(newValue).sorted(), forKey: Self.selectedCalendarsKey)
             calendarSource.selectedCalendarIDs = newValue
         }
+    }
+
+    /// 메뉴 막대 아이콘 표시 여부. 키가 없으면 켜짐이다. 꺼도 Dock 아이콘은 남아 있어 앱을 열 수 있다.
+    var isMenuBarIconEnabled: Bool {
+        get { defaults.object(forKey: Self.menuBarIconKey) as? Bool ?? true }
+        set { defaults.set(newValue, forKey: Self.menuBarIconKey) }
     }
 
     /// 음성 메모 가져오기는 사용자가 단축어를 만들어 두어야 동작하므로 기본값은 꺼짐이다.
@@ -135,8 +143,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         // 사용자가 ⌘ 드래그로 옮긴 자리보다 항상 보이는 쪽을 택해, 실행할 때마다 오른쪽 끝에 다시 고정한다.
-        StatusItemPlacement.pin(in: statusItemDefaults)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        // 메뉴 막대 아이콘을 끈 설정이면 항목 자체를 만들지 않는다. 메뉴는 Dock에서 열린다.
+        if isMenuBarIconEnabled {
+            StatusItemPlacement.pin(in: statusItemDefaults)
+            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        }
 
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -168,6 +179,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         launchAtLoginItem.target = self
         menu.addItem(launchAtLoginItem)
         refreshLaunchAtLoginItem()
+
+        menuBarIconItem = NSMenuItem(
+            title: Self.menuBarIconTitle,
+            action: #selector(toggleMenuBarIcon),
+            keyEquivalent: ""
+        )
+        menuBarIconItem.target = self
+        menuBarIconItem.state = isMenuBarIconEnabled ? .on : .off
+        menu.addItem(menuBarIconItem)
 
         autoStatusItem = NSMenuItem(title: "자동: 꺼짐", action: nil, keyEquivalent: "")
         autoStatusItem.isEnabled = false
@@ -228,7 +248,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 단축어는 Wiret 밖에서도 추가·삭제되므로 메뉴를 열 때마다 상태를 다시 읽는다.
         menu.delegate = self
         statusMenu = menu
-        statusItem.menu = menu
+        statusItem?.menu = menu
 
         buildMainMenu()
 
@@ -316,6 +336,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 실행 직후에는 먼저 되살려 보고, 그래도 숨어 있을 때만 안내 창을 띄운다.
     private func recoverStatusItemAtLaunch() {
+        if !isMenuBarIconEnabled { return }
         // 테스트 중에 항목이 갈아끼워지면 검증 중인 statusItem이 바뀌어 버린다.
         if suppressAlertsForTesting { return }
         guard recoverStatusItemIfHidden() else { return }
@@ -348,6 +369,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func checkStatusItemVisibility() {
         if suppressAlertsForTesting { return }
+        if !isMenuBarIconEnabled { return }
         recoverStatusItemIfHidden()
     }
 
@@ -355,6 +377,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     /// - Returns: 숨어 있어서 다시 만들었는지. 실행 직후 안내 창을 띄울지 판단하는 데 쓴다.
     @discardableResult
     private func recoverStatusItemIfHidden(now: Date = Date()) -> Bool {
+        // 아이콘을 일부러 껐으면 안 보이는 것이 정상이라 되살리지 않는다.
+        guard isMenuBarIconEnabled else { return false }
         let shouldRecreate = StatusItemRecovery.shouldRecreate(
             isVisible: isStatusItemVisibleInMenuBar,
             isMenuOpen: isStatusMenuOpen,
@@ -368,15 +392,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// AppKit은 만들 때만 저장된 자리를 읽으므로, 자리를 옮기려면 항목을 지우고 새로 만들어야 한다.
     private func recreateStatusItem(now: Date) {
+        guard isMenuBarIconEnabled else { return }
         lastStatusItemRecreation = now
+        removeStatusItem()
+        installStatusItem()
+    }
+
+    private func removeStatusItem() {
         if let statusItem {
             NSStatusBar.system.removeStatusItem(statusItem)
         }
+        // 메뉴(statusMenu)는 Dock 클릭으로도 열리므로 그대로 둔다.
+        statusItem = nil
+    }
+
+    private func installStatusItem() {
         StatusItemPlacement.pin(in: statusItemDefaults)
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.menu = statusMenu
         // 새 버튼에는 이미지가 없으니 지금 녹음 상태에 맞는 아이콘과 색을 다시 입힌다.
         updateMenu()
+    }
+
+    private static let menuBarIconTitle = "메뉴 막대에 표시"
+
+    @objc func toggleMenuBarIcon() {
+        setMenuBarIconEnabled(!isMenuBarIconEnabled)
+    }
+
+    /// 설정을 저장하고 메뉴 막대 아이콘을 바로 만들거나 지운다.
+    func setMenuBarIconEnabled(_ enabled: Bool) {
+        isMenuBarIconEnabled = enabled
+        menuBarIconItem?.state = enabled ? .on : .off
+        if enabled {
+            if statusItem == nil { installStatusItem() }
+        } else {
+            removeStatusItem()
+        }
     }
 
     func recreateStatusItemForTesting() {
@@ -385,6 +437,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     private func warnIfStatusItemHidden() {
         if suppressAlertsForTesting { return }
+        if !isMenuBarIconEnabled { return }
         if isStatusItemVisibleInMenuBar { return }
         if ProcessInfo.processInfo.environment["WIRET_SUPPRESS_HIDDEN_ALERT"] != nil { return }
 
@@ -392,12 +445,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
         let alert = NSAlert()
         alert.messageText = "메뉴 막대에 공간이 부족해 Wiret 아이콘이 숨겨졌습니다"
-        alert.informativeText = "macOS는 메뉴 막대가 가득 차면 새 아이콘을 노치 뒤로 숨깁니다. Wiret은 계속 실행 중이며 Dock의 Wiret 아이콘으로 언제든 열 수 있습니다. 아이콘을 누르면 메뉴가 열리고, 오른쪽 클릭하면 녹음 시작·중단을 바로 고를 수 있습니다. 메뉴 막대에도 보이게 하려면 다른 메뉴 막대 아이콘을 제거하거나(⌘ 드래그로 메뉴 막대 밖으로 끌어내기), Ice/Bartender 같은 메뉴 막대 관리 앱을 사용하세요."
+        alert.informativeText = "macOS는 메뉴 막대가 가득 차면 새 아이콘을 노치 뒤로 숨깁니다. Wiret은 계속 실행 중이며 Dock의 Wiret 아이콘으로 언제든 열 수 있습니다. 아이콘을 누르면 메뉴가 열리고, 오른쪽 클릭하면 녹음 시작·중단을 바로 고를 수 있습니다. 메뉴 막대에도 보이게 하려면 다른 메뉴 막대 아이콘을 제거하거나(⌘ 드래그로 메뉴 막대 밖으로 끌어내기), Ice/Bartender 같은 메뉴 막대 관리 앱을 사용하세요. 메뉴의 \"메뉴 막대에 표시\"를 끄면 아이콘 없이 Dock에서만 Wiret을 쓸 수도 있습니다."
         alert.alertStyle = .warning
         alert.addButton(withTitle: "확인")
+        alert.addButton(withTitle: "메뉴 막대에서 숨기기")
         alert.addButton(withTitle: "종료")
         let response = alert.runModal()
         if response == .alertSecondButtonReturn {
+            setMenuBarIconEnabled(false)
+        } else if response == .alertThirdButtonReturn {
             NSApp.terminate(nil)
         }
     }
@@ -408,7 +464,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         startItem.isEnabled = availability.canStart
         stopItem.isEnabled = availability.canStop
 
-        if let button = statusItem.button {
+        if let button = statusItem?.button {
             switch state {
             case .idle:
                 button.image = MouseIcon.menuBarImage(recording: false)
@@ -1014,8 +1070,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func showStatusMenuFromDock() {
         // 열린 메뉴는 닫힐 때까지 돌아오지 않아 테스트가 멈춘다.
         if suppressAlertsForTesting { return }
-        guard let menu = statusItem?.menu else { return }
-        if isStatusItemVisibleInMenuBar, let button = statusItem.button {
+        guard let menu = statusMenu else { return }
+        if isStatusItemVisibleInMenuBar, let button = statusItem?.button {
             // 아이콘이 보이면 그 아래로 펼쳐야 평소와 같은 자리에서 열린다.
             button.performClick(nil)
         } else {
@@ -1055,6 +1111,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         notificationItem.target = self
         notificationItem.state = meetingNotifier.isEnabled ? .on : .off
         menu.addItem(notificationItem)
+
+        let menuBarIconItem = NSMenuItem(
+            title: Self.menuBarIconTitle,
+            action: #selector(toggleMenuBarIcon),
+            keyEquivalent: ""
+        )
+        menuBarIconItem.target = self
+        menuBarIconItem.state = isMenuBarIconEnabled ? .on : .off
+        menu.addItem(menuBarIconItem)
 
         return menu
     }
