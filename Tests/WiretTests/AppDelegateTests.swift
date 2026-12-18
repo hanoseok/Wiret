@@ -221,6 +221,18 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(statusItemDefaults.double(forKey: key), 900)
     }
 
+    /// 기본 이름(Item-0)이 차단 목록에 올랐으므로 실행하면 고정 이름이 붙어 있어야 한다.
+    func testLaunchSetsFixedAutosaveName() {
+        XCTAssertEqual(delegate.statusItem.autosaveName, "WiretStatusItem")
+    }
+
+    /// 다시 만든 항목에도 같은 이름이 붙어야 한다.
+    func testRecreatingStatusItemKeepsFixedAutosaveName() {
+        delegate.recreateStatusItemForTesting()
+
+        XCTAssertEqual(delegate.statusItem.autosaveName, "WiretStatusItem")
+    }
+
     private func launchExtraDelegate(statusItemDefaults: UserDefaults) {
         let extraDelegate = AppDelegate(
             defaults: UserDefaults(suiteName: suiteName)!,

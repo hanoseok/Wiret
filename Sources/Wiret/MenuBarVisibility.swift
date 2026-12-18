@@ -26,9 +26,16 @@ enum MenuBarVisibility {
 /// 아이콘이 아예 그려지지 않는다. 그래서 옛 버전이 쓴 값(172)만 지우고, 자리는 macOS와 사용자의 ⌘ 드래그에 맡긴다.
 /// 사용자가 ⌘ 드래그로 정한 다른 값이나 값이 없는 경우는 건드리지 않는다.
 enum StatusItemPlacement {
-    /// AppKit이 앱의 첫 상태 막대 항목에 붙이는 기본 autosaveName.
+    /// Wiret의 상태 막대 항목이 쓰는 고정 autosaveName.
     ///
-    /// Wiret은 상태 막대 항목을 하나만 쓰므로 항상 이 이름이 붙고, 지웠다가 다시 만들어도 같은 이름을 다시 쓴다.
+    /// AppKit 기본 이름인 `Item-0` 항목이 macOS 26 제어 센터의 차단 목록에 올랐고, 시스템 설정의
+    /// "메뉴 막대에서 허용" 스위치를 켜도 풀리지 않았다. 그래서 Wiret은 자기 이름을 정해 제어 센터가
+    /// 새 항목으로 보게 한다. `Item-0` 아래 저장돼 있던 옛 자리는 이어받지 않는다.
+    static let autosaveName = "WiretStatusItem"
+
+    /// AppKit이 상태 막대 항목에 붙이던 옛 기본 autosaveName.
+    ///
+    /// 지금은 쓰지 않고, `removeLegacyPin` 이 옛 버전이 남긴 고정 값(172)을 지울 때만 쓴다.
     static let defaultAutosaveName = "Item-0"
 
     /// 옛 버전이 고정하려고 쓰던 값.

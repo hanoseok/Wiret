@@ -62,6 +62,11 @@ final class StatusItemPlacementTests: XCTestCase {
         XCTAssertEqual(defaults.double(forKey: key), 900)
     }
 
+    func testAutosaveNameIsFixedAndDiffersFromDefault() {
+        XCTAssertEqual(StatusItemPlacement.autosaveName, "WiretStatusItem")
+        XCTAssertNotEqual(StatusItemPlacement.autosaveName, StatusItemPlacement.defaultAutosaveName)
+    }
+
     func testRemoveLegacyPinIsNoOpWhenKeyMissing() {
         StatusItemPlacement.removeLegacyPin(in: defaults)
 
