@@ -145,8 +145,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         // 옛 버전이 시스템 아이콘 구역에 고정해 둔 자리(172)만 지운다. 그 밖의 자리는 macOS와 사용자의 ⌘ 드래그에 맡긴다.
         // 메뉴 막대 아이콘을 끈 설정이면 항목 자체를 만들지 않는다. 메뉴는 Dock에서 열린다.
         if isMenuBarIconEnabled {
-            StatusItemPlacement.removeLegacyPin(in: statusItemDefaults)
-            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            statusItem = makeStatusItem()
         }
 
         let menu = NSMenu()
@@ -406,9 +405,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = nil
     }
 
-    private func installStatusItem() {
+    /// 옛 고정 자리를 지우고 상태 막대 항목을 만든다.
+    /// 다른 설정보다 먼저 고정 autosaveName을 붙여야 제어 센터가 기본 이름(`Item-0`)과 다른 항목으로 본다.
+    private func makeStatusItem() -> NSStatusItem {
         StatusItemPlacement.removeLegacyPin(in: statusItemDefaults)
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        item.autosaveName = StatusItemPlacement.autosaveName
+        return item
+    }
+
+    private func installStatusItem() {
+        statusItem = makeStatusItem()
         statusItem.menu = statusMenu
         // 새 버튼에는 이미지가 없으니 지금 녹음 상태에 맞는 아이콘과 색을 다시 입힌다.
         updateMenu()
