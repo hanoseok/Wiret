@@ -199,14 +199,40 @@ final class AppDelegateTests: XCTestCase {
 
     // MARK: - 상태 막대 아이콘 자리
 
-    /// 실행할 때 아이콘 자리를 오른쪽 끝에 고정해야 노치 뒤로 숨지 않는다.
-    func testLaunchPinsStatusItemPositionInInjectedDefaults() {
+    /// 옛 버전이 고정한 172가 남아 있으면 실행할 때 지워야 아이콘이 차단되지 않는다.
+    func testLaunchRemovesLegacyPinnedPosition() {
         let statusItemDefaults = UserDefaults(suiteName: statusItemSuiteName)!
+        let key = StatusItemPlacement.preferredPositionKey(for: "Item-0")
+        statusItemDefaults.set(172, forKey: key)
 
-        XCTAssertEqual(
-            statusItemDefaults.double(forKey: StatusItemPlacement.preferredPositionKey(for: "Item-0")),
-            StatusItemPlacement.pinnedStatusItemPosition
+        launchExtraDelegate(statusItemDefaults: statusItemDefaults)
+
+        XCTAssertNil(statusItemDefaults.object(forKey: key))
+    }
+
+    /// 사용자가 ⌘ 드래그로 정한 자리는 실행해도 그대로 둔다.
+    func testLaunchKeepsUserChosenPosition() {
+        let statusItemDefaults = UserDefaults(suiteName: statusItemSuiteName)!
+        let key = StatusItemPlacement.preferredPositionKey(for: "Item-0")
+        statusItemDefaults.set(900, forKey: key)
+
+        launchExtraDelegate(statusItemDefaults: statusItemDefaults)
+
+        XCTAssertEqual(statusItemDefaults.double(forKey: key), 900)
+    }
+
+    private func launchExtraDelegate(statusItemDefaults: UserDefaults) {
+        let extraDelegate = AppDelegate(
+            defaults: UserDefaults(suiteName: suiteName)!,
+            statusItemDefaults: statusItemDefaults,
+            voiceMemosImporter: VoiceMemosImporter(runner: shortcutRunner),
+            shortcutInstaller: VoiceMemosShortcutInstaller(installer: shortcutInstaller),
+            calendarSource: calendarSource,
+            launchAtLogin: launchAtLogin
         )
+        extraDelegate.suppressAlertsForTesting = true
+        extraDelegate.applicationDidFinishLaunching(Notification(name: NSApplication.didFinishLaunchingNotification))
+        if let item = extraDelegate.statusItem { NSStatusBar.system.removeStatusItem(item) }
     }
 
     /// 아이콘을 다시 만들어도 같은 메뉴와 지금 상태의 아이콘이 붙어 있어야 한다.
@@ -232,15 +258,15 @@ final class AppDelegateTests: XCTestCase {
         delegate.state = .idle
     }
 
-    /// 다시 만들기 전에 자리를 다시 고정한다. 그사이 ⌘ 드래그로 옮겼어도 오른쪽 끝으로 돌아온다.
-    func testRecreatingStatusItemPinsPositionAgain() {
+    /// 다시 만들어도 사용자가 ⌘ 드래그로 정한 자리를 덮어쓰지 않는다.
+    func testRecreatingStatusItemKeepsUserChosenPosition() {
         let statusItemDefaults = UserDefaults(suiteName: statusItemSuiteName)!
         let key = StatusItemPlacement.preferredPositionKey(for: "Item-0")
         statusItemDefaults.set(900, forKey: key)
 
         delegate.recreateStatusItemForTesting()
 
-        XCTAssertEqual(statusItemDefaults.double(forKey: key), StatusItemPlacement.pinnedStatusItemPosition)
+        XCTAssertEqual(statusItemDefaults.double(forKey: key), 900)
     }
 
     /// 메뉴가 열린 동안에는 아이콘을 다시 만들지 않도록 열림 상태를 따라간다.
