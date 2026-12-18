@@ -42,45 +42,33 @@ final class StatusItemPlacementTests: XCTestCase {
         super.tearDown()
     }
 
-    private let key = "NSStatusItem Preferred Position Item-0"
+    /// AppKit이 읽는 키 이름과 정확히 같아야 자리가 적용된다.
+    func testPinWritesPreferredPositionForDefaultAutosaveName() {
+        StatusItemPlacement.pin(in: defaults)
 
-    /// 옛 버전이 쓴 172는 아이콘이 사라지게 하므로 지운다.
-    func testRemoveLegacyPinRemovesPinnedValue() {
-        defaults.set(172, forKey: key)
-
-        StatusItemPlacement.removeLegacyPin(in: defaults)
-
-        XCTAssertNil(defaults.object(forKey: key))
+        XCTAssertEqual(defaults.double(forKey: "NSStatusItem Preferred Position Item-0"), 172)
     }
 
-    /// 사용자가 ⌘ 드래그로 정한 자리는 지키지 않으면 안 된다.
-    func testRemoveLegacyPinKeepsOtherValue() {
-        defaults.set(900, forKey: key)
+    /// 사용자가 옮겨 저장된 자리(노치 뒤로 숨던 276)도 덮어쓴다.
+    func testPinOverwritesStoredPosition() {
+        defaults.set(276, forKey: "NSStatusItem Preferred Position Item-0")
 
-        StatusItemPlacement.removeLegacyPin(in: defaults)
+        StatusItemPlacement.pin(in: defaults)
 
-        XCTAssertEqual(defaults.double(forKey: key), 900)
+        XCTAssertEqual(defaults.double(forKey: "NSStatusItem Preferred Position Item-0"), 172)
     }
 
-    func testAutosaveNameIsFixedAndDiffersFromDefault() {
-        XCTAssertEqual(StatusItemPlacement.autosaveName, "WiretStatusItem")
-        XCTAssertNotEqual(StatusItemPlacement.autosaveName, StatusItemPlacement.defaultAutosaveName)
+    func testPinUsesGivenAutosaveName() {
+        StatusItemPlacement.pin(autosaveName: "Wiret", position: 180, in: defaults)
+
+        XCTAssertEqual(defaults.double(forKey: "NSStatusItem Preferred Position Wiret"), 180)
+        XCTAssertNil(defaults.object(forKey: "NSStatusItem Preferred Position Item-0"))
     }
 
-    func testRemoveLegacyPinIsNoOpWhenKeyMissing() {
-        StatusItemPlacement.removeLegacyPin(in: defaults)
-
-        XCTAssertNil(defaults.object(forKey: key))
-    }
-
-    func testRemoveLegacyPinRespectsCustomAutosaveName() {
-        defaults.set(172, forKey: "NSStatusItem Preferred Position Wiret")
-        defaults.set(172, forKey: key)
-
-        StatusItemPlacement.removeLegacyPin(autosaveName: "Wiret", in: defaults)
-
-        XCTAssertNil(defaults.object(forKey: "NSStatusItem Preferred Position Wiret"))
-        XCTAssertEqual(defaults.double(forKey: key), 172)
+    /// 제어 센터(약 161)와 Spotlight(183) 사이여야 제어 센터 바로 왼쪽에 놓인다.
+    func testPinnedPositionSitsBetweenControlCenterAndSpotlight() {
+        XCTAssertGreaterThan(StatusItemPlacement.pinnedStatusItemPosition, 161)
+        XCTAssertLessThan(StatusItemPlacement.pinnedStatusItemPosition, 183)
     }
 }
 
