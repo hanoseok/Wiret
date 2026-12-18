@@ -142,10 +142,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        // 옛 버전이 시스템 아이콘 구역에 고정해 둔 자리(172)만 지운다. 그 밖의 자리는 macOS와 사용자의 ⌘ 드래그에 맡긴다.
+        // 사용자가 ⌘ 드래그로 옮긴 자리보다 항상 보이는 쪽을 택해, 실행할 때마다 오른쪽 끝에 다시 고정한다.
         // 메뉴 막대 아이콘을 끈 설정이면 항목 자체를 만들지 않는다. 메뉴는 Dock에서 열린다.
         if isMenuBarIconEnabled {
-            statusItem = makeStatusItem()
+            StatusItemPlacement.pin(in: statusItemDefaults)
+            statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         }
 
         let menu = NSMenu()
@@ -372,7 +373,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         recoverStatusItemIfHidden()
     }
 
-    /// 아이콘이 숨어 있으면 항목을 새로 만든다.
+    /// 아이콘이 숨어 있으면 자리를 다시 고정하고 항목을 새로 만든다.
     /// - Returns: 숨어 있어서 다시 만들었는지. 실행 직후 안내 창을 띄울지 판단하는 데 쓴다.
     @discardableResult
     private func recoverStatusItemIfHidden(now: Date = Date()) -> Bool {
@@ -389,7 +390,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         return true
     }
 
-    /// 숨은 아이콘은 항목을 지우고 새로 만들면 macOS가 자리를 다시 정한다.
+    /// AppKit은 만들 때만 저장된 자리를 읽으므로, 자리를 옮기려면 항목을 지우고 새로 만들어야 한다.
     private func recreateStatusItem(now: Date) {
         guard isMenuBarIconEnabled else { return }
         lastStatusItemRecreation = now
@@ -405,17 +406,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = nil
     }
 
-    /// 옛 고정 자리를 지우고 상태 막대 항목을 만든다.
-    /// 다른 설정보다 먼저 고정 autosaveName을 붙여야 제어 센터가 기본 이름(`Item-0`)과 다른 항목으로 본다.
-    private func makeStatusItem() -> NSStatusItem {
-        StatusItemPlacement.removeLegacyPin(in: statusItemDefaults)
-        let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        item.autosaveName = StatusItemPlacement.autosaveName
-        return item
-    }
-
     private func installStatusItem() {
-        statusItem = makeStatusItem()
+        StatusItemPlacement.pin(in: statusItemDefaults)
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.menu = statusMenu
         // 새 버튼에는 이미지가 없으니 지금 녹음 상태에 맞는 아이콘과 색을 다시 입힌다.
         updateMenu()
