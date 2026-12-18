@@ -1313,11 +1313,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func relaunch() {
-        // 이 프로세스가 사라진 뒤에 열려야 하므로, 잠깐 기다렸다 여는 별도 프로세스에 맡긴다.
+        // 이 프로세스가 사라진 뒤에 열려야 하므로, 종료를 기다렸다 여는 별도 프로세스에 맡긴다.
+        // (고정 시간만 기다리면 아직 살아 있는 이 프로세스를 새 앱의 단일 실행 검사가 "기존 인스턴스"로 본다.)
         let process = Process()
         process.executableURL = URL(fileURLWithPath: "/bin/sh")
-        // 경로를 인자로 넘겨 따옴표 문제를 피한다.
-        process.arguments = ["-c", "sleep 1; open \"$0\"", Bundle.main.bundleURL.path]
+        process.arguments = SingleInstance.relaunchArguments(
+            bundlePath: Bundle.main.bundleURL.path,
+            pid: ProcessInfo.processInfo.processIdentifier
+        )
         try? process.run()
 
         NSApp.terminate(nil)
