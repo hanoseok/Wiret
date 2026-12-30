@@ -53,8 +53,8 @@ final class MeetingNotificationCoordinator {
     var isAutoRecordingProvider: (() -> Bool)?
     /// 음성 메모 앱이 직접 녹음 중인지. 그동안에는 시작 알림을 띄우지 않는다.
     var isExternalRecordingProvider: (() -> Bool)?
-    /// 오늘의 일정 메뉴에서 뺀 회의인지(기본으로 빠지는 "바쁨" 일정 포함). 녹음하고 싶지 않다는
-    /// 뜻이므로 알림도 띄우지 않는다.
+    /// 오늘의 일정 메뉴에서 뺀 회의인지(기본으로 빠지는 "바쁨"·"휴가"·4시간 이상
+    /// 일정 포함). 녹음하고 싶지 않다는 뜻이므로 알림도 띄우지 않는다.
     var isMeetingExcludedProvider: ((Meeting) -> Bool)?
 
     private(set) var pendingPrompt: MeetingNotificationPrompt?

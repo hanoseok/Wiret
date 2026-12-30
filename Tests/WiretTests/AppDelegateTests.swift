@@ -1411,6 +1411,28 @@ final class AppDelegateTests: XCTestCase {
         XCTAssertEqual(todayCheckmarks(), [true, true, nil, nil])
     }
 
+    /// 자동이든 알림이든 녹음을 시작한 회의는 4시간 이상으로 늘어도 빠지지 않는다.
+    /// 녹음 중 상태로 두어 시작 요청이 실제 녹음기(마이크)에 닿기 전에 거절되게 한다.
+    func testStartingARecordingKeepsTheMeetingIncludedWhenExtended() {
+        delegate.state = .recording
+        let auto = todayMeeting(id: "m1", hoursIntoDay: 9)
+        let notified = todayMeeting(id: "m2", hoursIntoDay: 11)
+
+        delegate.coordinator.onStart?(auto)
+        delegate.meetingNotifier.onStart?(notified)
+
+        for meeting in [auto, notified] {
+            let extended = Meeting(
+                id: meeting.id,
+                title: meeting.title,
+                start: meeting.start,
+                end: meeting.start.addingTimeInterval(5 * 3600)
+            )
+            XCTAssertTrue(isExcludedByCoordinators(extended) == (false, false), meeting.id)
+        }
+        delegate.state = .idle
+    }
+
     /// 키보드로 고르면 뷰를 거치지 않고 action이 불린다. 이 경로도 같은 회의를 빼야 한다.
     func testMeetingActionTogglesExclusion() {
         calendarSource.meetingsToReturn = [todayMeeting(id: "m1", hoursIntoDay: 9)]

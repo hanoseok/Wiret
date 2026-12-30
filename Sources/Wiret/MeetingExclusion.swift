@@ -19,8 +19,9 @@ enum TodaySchedule {
 
 /// 자동 녹음·알림에서 뺄 회의를 정하고, 사용자가 바꾼 것을 기억한다.
 ///
-/// 기본값은 "모두 포함"이고, Google 캘린더의 "바쁨" 일정만 기본으로 빠진다(`isExcludedByDefault`).
-/// 기본값과 다르게 고른 것만 저장하므로, 새로 생긴 회의는 따로 손대지 않아도 기본 규칙을 따른다.
+/// 기본값은 "모두 포함"이고, "바쁨"·"휴가" 일정과 4시간 이상인 일정만 기본으로 빠진다(`isExcludedByDefault`).
+/// 기본값과 다르게 고른 것과 녹음을 시작한 회의(`keepIncluded`)만 저장하므로, 새로 생긴 회의는 따로 손대지
+/// 않아도 기본 규칙을 따른다.
 /// 기본 규칙으로 빠지는 회의는 저장하지 않으므로 식별자 목록만으로는 제외 여부를 알 수 없다.
 /// 제외 여부는 항상 `isExcluded(_:)`로 묻는다.
 ///
@@ -29,10 +30,12 @@ enum TodaySchedule {
 final class MeetingExclusionStore {
     /// 사용자가 직접 뺀 회의.
     private static let excludedKey = "excludedMeetingIDs"
-    /// 기본으로 빠지는 회의를 사용자가 다시 켠 것.
+    /// 기본으로 빠지는 회의를 사용자가 다시 켠 것과 녹음을 시작해 계속 포함할 회의.
     private static let includedKey = "includedMeetingIDs"
     /// 지난 회의 기록을 얼마나 남겨 둘지. 시계가 조금 어긋나도 오늘 것이 지워지지 않을 만큼 넉넉히 둔다.
     private static let retention: TimeInterval = 2 * 24 * 3600
+    /// 이 길이 이상인 일정은 기본으로 빠진다.
+    private static let longMeetingDuration: TimeInterval = 4 * 3600
 
     private let defaults: UserDefaults
 
@@ -42,11 +45,15 @@ final class MeetingExclusionStore {
 
     /// 사용자가 손대지 않았을 때 빠지는 회의인지.
     ///
-    /// Google 캘린더가 다른 캘린더의 일정을 제목 없이 "바쁨"(영어 환경은 "Busy")으로만 보여 주는
-    /// 자리 표시 일정이다. 실제 회의인지 알 수 없어 녹음하거나 알릴 이유가 없다.
+    /// - 제목이 "바쁨"(영어 환경은 "Busy"): Google 캘린더가 다른 캘린더의 일정을 내용 없이 보여 주는
+    ///   자리 표시 일정이다. 실제 회의인지 알 수 없어 녹음하거나 알릴 이유가 없다.
+    /// - 제목이 "휴가"이거나 4시간 이상인 일정: 회의실 예약, 약속, 휴가처럼 시간을 막아 둔 일정이라
+    ///   녹음할 회의가 아니다.
     static func isExcludedByDefault(_ meeting: Meeting) -> Bool {
         let title = meeting.title.trimmingCharacters(in: .whitespacesAndNewlines)
         return title == "바쁨" || title.caseInsensitiveCompare("Busy") == .orderedSame
+            || title == "휴가"
+            || meeting.end.timeIntervalSince(meeting.start) >= longMeetingDuration
     }
 
     /// 회의 식별자 → 회의 시작 시각(epoch).
@@ -59,7 +66,7 @@ final class MeetingExclusionStore {
         Set(overrides(forKey: Self.excludedKey).keys)
     }
 
-    /// 기본으로 빠지지만 사용자가 다시 켠 회의.
+    /// 기본 규칙과 상관없이 포함하는 회의. 사용자가 다시 켰거나 녹음을 시작한 회의다.
     var includedIDs: Set<String> {
         Set(overrides(forKey: Self.includedKey).keys)
     }
@@ -85,6 +92,18 @@ final class MeetingExclusionStore {
             }
         }
         defaults.set(excludedOverrides, forKey: Self.excludedKey)
+        defaults.set(includedOverrides, forKey: Self.includedKey)
+    }
+
+    /// 녹음을 시작한 회의를 계속 포함으로 고정한다.
+    ///
+    /// 녹음 중에 캘린더에서 길이가 4시간 이상으로 늘거나 제목이 "휴가"로 바뀌면 기본 규칙으로 빠져 녹음이
+    /// 중간에 끊긴다. 그래서 지금은 기본값과 같아도 켠 기록으로 남긴다. 이미 빠진 회의는 건드리지 않고,
+    /// 사용자가 체크를 끄면 `setExcluded`가 이 기록을 지우므로 끄는 선택이 언제나 이긴다.
+    func keepIncluded(_ meeting: Meeting) {
+        guard !isExcluded(meeting) else { return }
+        var includedOverrides = overrides(forKey: Self.includedKey)
+        includedOverrides[meeting.id] = meeting.start.timeIntervalSince1970
         defaults.set(includedOverrides, forKey: Self.includedKey)
     }
 
