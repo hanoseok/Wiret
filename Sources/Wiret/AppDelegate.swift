@@ -481,6 +481,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func startAutoRecording(for meeting: Meeting) {
+        exclusionStore.keepIncluded(meeting)
         let accepted = beginRecording(title: meeting.title, onFailure: { [weak self] in
             self?.coordinator.noteAutoStartFailed()
         })
@@ -492,6 +493,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     /// 회의 시작 알림에서 "녹음 시작"을 눌렀을 때.
     private func startNotifiedRecording(for meeting: Meeting) {
+        exclusionStore.keepIncluded(meeting)
         let accepted = beginRecording(title: meeting.title, onFailure: { [weak self] in
             self?.meetingNotifier.noteStartFailed()
         })
@@ -757,7 +759,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         )
     }
 
-    /// 체크된 회의가 자동 녹음·알림 대상이다. 기본은 모두 포함이라 뺀 회의와 "바쁨" 일정만 체크가 꺼진다.
+    /// 체크된 회의가 자동 녹음·알림 대상이다. 기본은 모두 포함이라 뺀 회의와 "바쁨"·"휴가"·4시간 이상 일정만 체크가 꺼진다.
     ///
     /// 일반 메뉴 항목은 누르면 메뉴가 닫혀 여러 회의를 끄려면 메뉴를 몇 번이고 다시 열어야 한다.
     /// 뷰 안의 클릭은 메뉴를 닫지 않으므로 뷰를 단다.

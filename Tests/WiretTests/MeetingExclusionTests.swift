@@ -76,9 +76,14 @@ final class MeetingExclusionStoreTests: XCTestCase {
         super.tearDown()
     }
 
-    private func meeting(id: String, title: String? = nil, startOffset: TimeInterval = 0) -> Meeting {
+    private func meeting(
+        id: String,
+        title: String? = nil,
+        startOffset: TimeInterval = 0,
+        duration: TimeInterval = 3600
+    ) -> Meeting {
         let start = now.addingTimeInterval(startOffset)
-        return Meeting(id: id, title: title ?? id, start: start, end: start.addingTimeInterval(3600))
+        return Meeting(id: id, title: title ?? id, start: start, end: start.addingTimeInterval(duration))
     }
 
     /// 기본은 모두 포함이다. 새 회의가 생겨도 손대지 않아야 녹음된다.
@@ -152,6 +157,111 @@ final class MeetingExclusionStoreTests: XCTestCase {
         XCTAssertTrue(reopened.isExcluded(busy))
         XCTAssertTrue(reopened.includedIDs.isEmpty)
         XCTAssertTrue(reopened.excludedIDs.isEmpty)
+    }
+
+    // MARK: - 기본으로 빠지는 휴가와 긴 일정
+
+    func testDefaultRuleMatchesVacationTitle() {
+        for title in ["휴가", " 휴가 ", "휴가\n"] {
+            XCTAssertTrue(
+                MeetingExclusionStore.isExcludedByDefault(meeting(id: "m", title: title)),
+                "\(title.debugDescription)는 기본으로 빠져야 합니다"
+            )
+        }
+    }
+
+    /// 제목에 "휴가"가 들어갔을 뿐인 회의는 실제 회의라 그대로 둔다.
+    func testDefaultRuleLeavesMeetingsMentioningVacationAlone() {
+        for title in ["휴가 정책 논의", "휴가자 업무 인계"] {
+            XCTAssertFalse(
+                MeetingExclusionStore.isExcludedByDefault(meeting(id: "m", title: title)),
+                "\(title.debugDescription)는 기본으로 포함돼야 합니다"
+            )
+        }
+    }
+
+    func testDefaultRuleExcludesMeetingsOfFourHoursOrMore() {
+        for duration: TimeInterval in [4 * 3600, 8 * 3600, 24 * 3600] {
+            XCTAssertTrue(
+                MeetingExclusionStore.isExcludedByDefault(meeting(id: "m", title: "워크숍", duration: duration)),
+                "\(duration)초 일정은 기본으로 빠져야 합니다"
+            )
+        }
+    }
+
+    func testDefaultRuleKeepsMeetingsShorterThanFourHours() {
+        let m = meeting(id: "m", title: "워크숍", duration: 3 * 3600 + 59 * 60)
+
+        XCTAssertFalse(MeetingExclusionStore.isExcludedByDefault(m))
+    }
+
+    /// 휴가와 긴 일정도 사용자가 켜면 켜진 채 남고, 다시 끄면 기본값이라 기록이 사라진다.
+    func testIncludingVacationAndLongMeetingPersistsAndTurningItOffRemovesTheOverride() {
+        let vacation = meeting(id: "v1", title: "휴가")
+        let long = meeting(id: "l1", title: "워크숍", duration: 4 * 3600)
+
+        for m in [vacation, long] {
+            XCTAssertTrue(store.isExcluded(m))
+            store.setExcluded(false, meeting: m)
+        }
+
+        let reopened = MeetingExclusionStore(defaults: defaults)
+        XCTAssertFalse(reopened.isExcluded(vacation))
+        XCTAssertFalse(reopened.isExcluded(long))
+        XCTAssertEqual(reopened.includedIDs, ["v1", "l1"])
+
+        reopened.setExcluded(true, meeting: vacation)
+        reopened.setExcluded(true, meeting: long)
+
+        XCTAssertTrue(reopened.isExcluded(vacation))
+        XCTAssertTrue(reopened.isExcluded(long))
+        XCTAssertTrue(reopened.includedIDs.isEmpty)
+        XCTAssertTrue(reopened.excludedIDs.isEmpty)
+    }
+
+    // MARK: - 녹음을 시작한 회의는 계속 포함
+
+    /// 녹음 중에 캘린더에서 4시간 이상으로 늘려도 빠지면 안 된다. 앱을 다시 켜도 마찬가지다.
+    func testKeptMeetingStaysIncludedAfterItIsExtended() {
+        let extended = meeting(id: "m1", duration: 5 * 3600)
+        XCTAssertTrue(store.isExcluded(extended))
+
+        store.keepIncluded(meeting(id: "m1", duration: 3 * 3600))
+
+        XCTAssertFalse(store.isExcluded(extended))
+        XCTAssertFalse(MeetingExclusionStore(defaults: defaults).isExcluded(extended))
+    }
+
+    func testTurningOffAKeptMeetingStillExcludesIt() {
+        store.keepIncluded(meeting(id: "m1", duration: 3 * 3600))
+        let extended = meeting(id: "m1", duration: 5 * 3600)
+
+        store.setExcluded(true, meeting: extended)
+
+        XCTAssertTrue(store.isExcluded(extended))
+        XCTAssertTrue(store.includedIDs.isEmpty)
+    }
+
+    func testKeepIncludedDoesNotOverrideExclusions() {
+        let userExcluded = meeting(id: "m1")
+        store.setExcluded(true, meeting: userExcluded)
+        let defaultExcluded = meeting(id: "l1", duration: 4 * 3600)
+
+        store.keepIncluded(userExcluded)
+        store.keepIncluded(defaultExcluded)
+
+        XCTAssertTrue(store.isExcluded(userExcluded))
+        XCTAssertTrue(store.isExcluded(defaultExcluded))
+        XCTAssertTrue(store.includedIDs.isEmpty)
+    }
+
+    func testPruneDropsOldKeptMeetings() {
+        store.keepIncluded(meeting(id: "old", startOffset: -5 * 24 * 3600))
+        store.keepIncluded(meeting(id: "today"))
+
+        store.prune(now: now)
+
+        XCTAssertEqual(store.includedIDs, ["today"])
     }
 
     /// 일반 회의를 다시 켜면 기본값이라 켠 기록도 남기지 않는다.

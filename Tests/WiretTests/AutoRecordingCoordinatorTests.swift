@@ -961,6 +961,63 @@ final class AutoRecordingCoordinatorTests: XCTestCase {
         XCTAssertNil(startedMeeting, "\"바쁨\" 일정이 자동 녹음됐습니다")
     }
 
+    /// 4시간 이상인 일정은 시간을 막아 둔 것이라 기본으로 녹음하지 않는다.
+    func testLongMeetingIsNotStartedByDefault() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        let coordinator = makeCoordinator()
+        coordinator.isRecordingProvider = { false }
+        var startedMeeting: Meeting?
+        coordinator.onStart = { startedMeeting = $0 }
+        coordinator.isMeetingExcludedProvider = { store.isExcluded($0) }
+        source.meetingsToReturn = [
+            Meeting(
+                id: "m1",
+                title: "워크숍",
+                start: currentDate.addingTimeInterval(-60),
+                end: currentDate.addingTimeInterval(-60 + 4 * 3600)
+            )
+        ]
+
+        coordinator.setEnabled(true)
+
+        XCTAssertNil(startedMeeting, "4시간 이상인 일정이 자동 녹음됐습니다")
+    }
+
+    /// 녹음 중에 회의가 4시간 이상으로 늘어도 끊지 않는다. 사용자가 끄면 멈춘다.
+    func testRecordingContinuesWhenMeetingIsExtendedPastFourHours() {
+        let store = MeetingExclusionStore(defaults: defaults)
+        let coordinator = makeCoordinator()
+        var isRecording = false
+        coordinator.isRecordingProvider = { isRecording }
+        coordinator.isMeetingExcludedProvider = { store.isExcluded($0) }
+        coordinator.onStart = {
+            store.keepIncluded($0)
+            isRecording = true
+        }
+        var stopCount = 0
+        coordinator.onStop = {
+            stopCount += 1
+            isRecording = false
+        }
+        let start = currentDate.addingTimeInterval(-60)
+        func meeting(hours: Double) -> Meeting {
+            Meeting(id: "m1", title: "워크숍", start: start, end: start.addingTimeInterval(hours * 3600))
+        }
+        source.meetingsToReturn = [meeting(hours: 3)]
+        coordinator.setEnabled(true)
+
+        source.meetingsToReturn = [meeting(hours: 5)]
+        coordinator.tick()
+
+        XCTAssertEqual(stopCount, 0, "늘어난 회의의 녹음이 끊겼습니다")
+        XCTAssertEqual(coordinator.autoMeetingId, "m1")
+
+        store.setExcluded(true, meeting: meeting(hours: 5))
+        coordinator.tick()
+
+        XCTAssertEqual(stopCount, 1)
+    }
+
     /// 사용자가 오늘의 일정에서 켠 "바쁨" 일정은 평소처럼 녹음한다.
     func testBusyMeetingStartsOnceUserIncludesIt() {
         let store = MeetingExclusionStore(defaults: defaults)
